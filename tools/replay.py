@@ -1,0 +1,191 @@
+"""Перевірка симулятора на записах реальної гри.
+
+    python -m tools.replay samples/youtube/Dw8YclAe3HA.mp4     # відео (ffmpeg)
+    python -m tools.replay samples/20261110_160000/             # кадри з tools.capture
+    python -m tools.replay ... --show 5                          # детально 5 найгірших ходів
+
+Для кожної пари сусідніх стабільних станів поля «до → після»:
+  1. перебирає всі допустимі ходи в стані «до» і симулює кожен;
+  2. хід людини = той, чий результат найкраще збігся з реальним «після»;
+  3. рахує збіг лише по клітинках, які симулятор знає (без нових фігурок згори).
+Також показує, чи збігся хід бота з ходом людини.
+"""
+from __future__ import annotations
+
+import argparse
+import subprocess
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from bot.classify import classify_cells
+from bot.config import Config, load_config
+from bot.goal import read_goal
+from bot.grid import Grid, detect_grid
+from bot.solver import BLOCK, CAGE, EMPTY, ICE, SPECIAL, UNKNOWN, Move, State, best_move, find_moves
+
+L = "RYGBP"
+
+
+def frames_from(path: Path, fps: float):
+    """Кадри BGR із відео (через ffmpeg) або з папки PNG (у порядку назв)."""
+    if path.is_dir():
+        for p in sorted(path.glob("*.png")):
+            img = cv2.imread(str(p))
+            if img is not None:
+                yield p.name, img
+        return
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=width,height", "-of", "csv=p=0", str(path)],
+                           capture_output=True, text=True, check=True)
+    w, h = map(int, probe.stdout.strip().split(","))
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(path), "-vf", f"fps={fps}",
+                             "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE)
+    size, i = w * h * 3, 0
+    try:
+        while (buf := proc.stdout.read(size)) and len(buf) == size:
+            yield f"{i / fps:6.1f}s", np.frombuffer(buf, np.uint8).reshape(h, w, 3).copy()
+            i += 1
+    finally:
+        proc.kill()
+
+
+def cell_code(s: State, r: int, c: int) -> str:
+    v = s.t[r][c]
+    ch = ("." if v is None else "_" if v == EMPTY else "#" if v == BLOCK else "S" if v == SPECIAL
+          else "?" if v == UNKNOWN else L[v])
+    ch += "i" if s.ov[r][c] & ICE else "c" if s.ov[r][c] & CAGE else ""
+    return ch + ("~" if s.jelly[r][c] else "")
+
+
+def compare(pred: State, real: State) -> tuple[int, int, list[tuple[tuple[int, int], str, str]]]:
+    """(збіглося, порівнювалось, розбіжності) по клітинках, які симулятор знає."""
+    ok = total = 0
+    diffs = []
+    for r in range(pred.R):
+        for c in range(pred.C):
+            if pred.t[r][c] in (UNKNOWN, None):
+                continue
+            # спецфігурку після вибуху не моделюємо точно — її клітинку не оцінюємо
+            if pred.t[r][c] == SPECIAL:
+                continue
+            total += 1
+            a, b = cell_code(pred, r, c), cell_code(real, r, c)
+            if a == b:
+                ok += 1
+            else:
+                diffs.append(((r, c), a, b))
+    return ok, total, diffs
+
+
+@dataclass
+class Step:
+    when: str
+    move: Move | None
+    ok: int
+    total: int
+    diffs: list
+    bot: Move | None
+    before: State
+    after: State
+
+
+def stable_states(frames, cfg: Config):
+    """Стабільні стани: однаковий розпізнаний стан на двох кадрах поспіль."""
+    prev_key = None
+    last_emitted = None
+    for name, img in frames:
+        grid = detect_grid(img, cfg)
+        if grid is None:
+            prev_key = None
+            continue
+        s = classify_cells(img, grid, cfg)
+        key = (grid.rows, grid.cols, s.key())
+        if key == prev_key and key != last_emitted:
+            last_emitted = key
+            yield name, img, grid, s
+        prev_key = key
+
+
+def same_geometry(a: Grid, b: Grid) -> bool:
+    return (a.rows, a.cols) == (b.rows, b.cols) and abs(a.ox - b.ox) < a.pitch * 0.3 \
+        and abs(a.oy - b.oy) < a.pitch * 0.3
+
+
+def replay(path: Path, cfg: Config, fps: float, depth: int) -> list[Step]:
+    steps = []
+    prev = None
+    for name, img, grid, s in stable_states(frames_from(path, fps), cfg):
+        if prev is not None:
+            p_name, p_img, p_grid, p_s = prev
+            if same_geometry(p_grid, grid):
+                real = classify_cells(img, p_grid, cfg)      # та сама геометрія, що й «до»
+                best = None
+                for m in find_moves(p_s):
+                    ok, total, diffs = compare(m.after, real)
+                    if total and (best is None or ok / total > best[1] / best[2]):
+                        best = (m, ok, total, diffs)
+                goal = read_goal(p_img, cfg)
+                bot = best_move(p_s, goal, depth, cfg.beam)
+                if best:
+                    steps.append(Step(name, *best, bot=bot, before=p_s, after=real))
+                else:
+                    steps.append(Step(name, None, 0, 0, [], bot, p_s, real))
+        prev = (name, img, grid, s)
+    return steps
+
+
+def print_board(title: str, s: State) -> None:
+    print(f"      {title}")
+    for r in range(s.R):
+        print("        " + " ".join(f"{cell_code(s, r, c):3s}" for c in range(s.C)))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("paths", nargs="+", type=Path)
+    ap.add_argument("--fps", type=float, default=4.0, help="скільки кадрів на секунду брати з відео")
+    ap.add_argument("--depth", type=int, default=1, help="глибина пошуку для ходу бота (1 = швидко)")
+    ap.add_argument("--show", type=int, default=0, help="детально показати N найгірших ходів")
+    args = ap.parse_args()
+    cfg = load_config()
+
+    all_steps = []
+    pairs = Counter()
+    for path in args.paths:
+        steps = replay(path, cfg, args.fps, args.depth)
+        matched = [s for s in steps if s.move and s.ok / s.total >= 0.9]
+        ok = sum(s.ok for s in matched)
+        total = sum(s.total for s in matched)
+        same_bot = sum(1 for s in matched if s.bot and {s.bot.a, s.bot.b} == {s.move.a, s.move.b})
+        print(f"{path.name}: переходів {len(steps)}, впізнано хід людини {len(matched)}, "
+              f"збіг клітинок {100 * ok / max(total, 1):.1f}%, бот = людина {same_bot}/{len(matched)}")
+        for s in steps:
+            for _, a, b in s.diffs if s in matched else ():
+                pairs[(a, b)] += 1
+        all_steps += steps
+
+    if pairs:
+        print("\nНайчастіші розбіжності (передбачено → насправді):")
+        for (a, b), n in pairs.most_common(15):
+            print(f"  {a:4s} → {b:4s}  ×{n}")
+
+    unexplained = [s for s in all_steps if not s.move or s.ok / s.total < 0.9]
+    print(f"\nПереходів без пояснення (бустер, спецфігурка, хибне розпізнавання): {len(unexplained)}")
+    for s in unexplained[:10]:
+        rate = f"{100 * s.ok / s.total:.0f}%" if s.total else "немає ходів"
+        print(f"  {s.when}: найкращий збіг {rate}")
+
+    worst = sorted((s for s in all_steps if s.move), key=lambda s: s.ok / s.total)[:args.show]
+    for s in worst:
+        print(f"\n--- {s.when}: хід людини {s.move.a}->{s.move.b}, збіг {s.ok}/{s.total}")
+        print_board("до:", s.before)
+        print_board("симуляція:", s.move.after)
+        print_board("насправді:", s.after)
+
+
+if __name__ == "__main__":
+    main()
