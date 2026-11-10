@@ -1,51 +1,67 @@
 # CLAUDE.md
 
-Бот для Match-3 «Грай як чемпіон» (промо-гра в застосунку Нової Пошти). Читає екран Android-телефона через ADB, розпізнає поле довільної форми, обирає хід симуляцією і свайпає. Спілкування з користувачем — українською.
+Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova Poshta app). Reads an Android phone screen over ADB, recognises an arbitrarily shaped board, picks a move by simulation, swipes.
 
-## Головне обмеження
+## Language
 
-Спроби в грі та ходи на рівні обмежені. **Не запускай живі свайпи для перевірки.** Усе калібрується офлайн на кадрах (`tests/data/`, `samples/`), на телефоні — спершу `--dry-run`. Живий запуск — лише з `--max-moves N` і з дозволу користувача.
+- Talk to the user in **Ukrainian**.
+- Write CLAUDE.md, memory files, plans and new code comments/docstrings in **English** (saves tokens; user's request). Existing Ukrainian comments may stay until a file is touched anyway.
+- User-facing CLI output and commit messages stay **Ukrainian**.
+
+## Hard constraint
+
+Game attempts and per-level moves are limited. **Never run live swipes to test something.** Calibrate offline on frames (`tests/data/`, `samples/`, `tools.replay`); on the phone use `--dry-run` first. Live runs only with `--max-moves N` and the user's explicit go-ahead.
 
 ## Git
 
-Кожну нову фічу чи виправлення — окремим комітом одразу після того, як тести пройшли (так просив користувач). Повідомлення комітів — українською. `samples/`, `debug/`, `config.toml` не комітяться; еталонні кадри для тестів — у `tests/data/`.
+- One commit per feature/fix, right after tests pass, then `git push`. Remote: `dilchyshyn/np-game-bot` (private).
+- Never pipe pytest into `tail` in a commit chain — it swallows the exit code (this already caused a commit with a failing test). Use `pytest -q && git commit ...`.
+- Not committed: `samples/`, `debug/`, `config.toml`. Reference frames for tests live in `tests/data/`.
 
-## Команди
+## Commands
 
 ```bash
-.venv/bin/python -m pytest -q                         # усі тести
-.venv/bin/python -m pytest tests/test_vision.py -q    # лише розпізнавання на реальних кадрах
-.venv/bin/python -m tools.overlay samples/**/*.png    # розпізнавання + хід поверх кадру → debug/
-.venv/bin/python -m tools.capture                     # запис кадрів з телефона, поки грає людина
-.venv/bin/python -m bot.main --dry-run                # підказки без свайпів (debug/latest.png)
-.venv/bin/python -m bot.main --max-moves 3            # живі ходи
+.venv/bin/python -m pytest -q                          # all tests
+.venv/bin/python -m pyflakes bot tools tests           # lint
+.venv/bin/python -m tools.overlay samples/**/*.png     # recognition + chosen move drawn → debug/
+.venv/bin/python -m tools.replay samples/youtube/*.mp4 # simulator vs. real recorded moves
+.venv/bin/python -m tools.capture                      # record frames while a human plays
+.venv/bin/python -m bot.main --dry-run                 # hints only, no swipes (debug/latest.png)
+.venv/bin/python -m bot.main --max-moves 3             # live moves
 ```
 
-Середовище: Fedora/Wayland, Python 3.15 у `.venv`. Для 3.15 немає wheel-ів `pyyaml` — конфіг читається через `tomllib` (`config.toml`, необов'язковий). `mss`/PyAutoGUI не використовуються (Wayland), лише ADB. OpenCV не декодує AV1: кадри з відео діставати через `ffmpeg`, не `cv2.VideoCapture`.
+Environment: Fedora/Wayland, Python 3.15 in `.venv`. No 3.15 wheels for `pyyaml` → config is `tomllib` (`config.toml`, optional). No `mss`/PyAutoGUI (Wayland) — ADB only. OpenCV cannot decode AV1: read video via `ffmpeg` (see `tools/replay.frames_from`), not `cv2.VideoCapture`.
 
-## Конвеєр
+## Pipeline
 
 `device.wait_stable` → `grid.detect_grid` → `classify.classify_cells` → `goal.read_goal` → `solver.best_move` → `device.swipe`
 
-- `bot/device.py` — ADB: `screencap`, `input swipe`, очікування кадру без анімацій.
-- `bot/grid.py` — крок і фаза решітки за насиченими блобами фігурок (желе H 6–17 вирізається з маски, бо склеює блоби), потім кожен вузол у `board_roi` перевіряється на «не фон». Крок різний на різних рівнях; поле може складатися з островів — не фільтруй вузли за зв'язністю.
-- `bot/classify.py` — ознаки за відтінком: центр клітинки = вміст, обідок = шари (лід, ґрати, желе). Діапазони H описані на початку файлу.
-- `bot/goal.py` — ціль з іконок панелі «Цілі» за відтінком (без OCR): кольори, `ice`, `jelly`.
-- `bot/solver.py` — `State` (вміст `t`, шари `ov`, міцність `hp`, `jelly`), симуляція (`simulate`/`resolve`/`gravity`), променевий пошук `best_move(depth, beam)`, оцінка `Events.value(goal)`.
-- `bot/main.py` — цикл; якщо після свайпу стан не змінився, хід потрапляє в `rejected`, після 5 відмов бот зупиняється.
+- `bot/device.py` — ADB screencap/swipe. Stability = few changed pixels inside `board_roi` **and** identical recognised state on two consecutive frames (ice glints add pixel noise; cascade tails change state).
+- `bot/grid.py` — lattice pitch/phase from saturated piece blobs (jelly hue 6–17 masked out — it glues blobs), then every lattice node in `board_roi` tested for "not background". Pitch differs per level; boards can be several islands — don't filter nodes by connectivity.
+- `bot/classify.py` — hue features: cell centre = content, cell rim = layers (ice, cage, jelly). Hue bands documented at top of file.
+- `bot/goal.py` — goal from icons in the «Цілі» panel by hue (no OCR): colours, `ice`, `jelly`.
+- `bot/solver.py` — `State` (`t` content, `ov` layers, `hp` blocker strength, `jelly`), `simulate`/`resolve`/`gravity`, beam search `best_move(depth, beam)`, scoring `Events.value(goal)`.
+- `bot/main.py` — loop; if the state is unchanged after a swipe the move goes into `rejected`; stops after 5 rejections.
+- `tools/replay.py` — finds the human move between stable states, compares simulated vs. real board on known cells, lists top mismatches.
 
-## Правила гри, закладені в симулятор
+## Simulator rules
 
-Виведені з відео, не з документації — якщо записи з телефона їм суперечать, правити `solver.py`:
+Inferred from videos, not documentation — if `tools.replay` on recordings disagrees, fix `solver.py`:
 
-- збіг = ряд 3+ або квадрат 2×2; ряд 4 / квадрат / Г-Т / ряд 5 створюють спецфігурку;
-- лід і ґрати блокують фігурку (не рухається, не падає), збіг знімає шар разом із фігуркою;
-- желе **поширюється**: якщо у збігу є клітинка з желе, воно вкриває весь збіг (ціль — вкрити N клітинок);
-- збіг б'є сусідні блокери на 1 (камінь 1 hp, смугастий блок/ящик 2 hp, брила льоду 1 hp і рахується як лід);
-- падіння лише вертикальне, не крізь дірки; згори приходять `UNKNOWN` — вони ні з чим не збігаються.
+- match = line of 3+ or 2×2 square; line 4 / square / L-T / line 5 create a special piece;
+- ice and cage lock a piece (can't move, doesn't fall); a match removes the layer together with the piece;
+- jelly **spreads**: if any cell of a match has jelly, the whole match gets jelly (goal = cover N cells);
+- a match hits adjacent blockers by 1 (stone 1 hp, striped block/crate 2 hp, ice block 1 hp and counts as ice);
+- falling is vertical only, never through holes; refills from the top are `UNKNOWN` and match nothing.
 
-Відомі спрощення: тип спецфігурки не розрізняється (активація оцінюється константою `V_ACTIVATE`), бустери не використовуються, числа цілей і залишок ходів не читаються.
+Known simplifications: special piece type not distinguished (activation scored by constant `V_ACTIVATE`), boosters unused, goal counters and remaining moves not read.
 
-## Калібрування
+Replay baseline (2 videos, levels 1 and 9): 97% cell agreement on explained moves; ~1/3 of transitions unexplained (specials, boosters, misreads) — next thing to dig into.
 
-Пороги й області екрана (`board_roi`, `goal_roi` — частки екрана) підібрані на відео з iPhone 888×1920 (`samples/youtube/`, канал SLAVIC_THUNDER). Для іншого телефона спершу зняти кадри `tools.capture`, перевірити `tools.overlay`, а зміни вносити в `config.toml` або в діапазони відтінків у `classify.py`. Після будь-якої зміни розпізнавання — `tests/test_vision.py` (еталонні поля для рівнів 1, 5, 9, 12, 17).
+## Calibration
+
+Thresholds and screen regions (`board_roi`, `goal_roi`, as screen fractions) were tuned on iPhone videos 888×1920 (`samples/youtube/`, channel SLAVIC_THUNDER). For the user's Android phone: record with `tools.capture`, check with `tools.overlay` / `tools.replay`, change `config.toml` or hue bands in `classify.py`. After any recognition change run `tests/test_vision.py` (reference boards for levels 1, 5, 9, 12, 17).
+
+## Roadmap
+
+Full remaining plan: `~/.claude/plans/pasted-content-id-728d-snuggly-falcon.md` (phone setup → replay-driven rule fixes → digit reading, special types, Monte Carlo refills, offline benchmark → screen flow, boosters → live tests).
