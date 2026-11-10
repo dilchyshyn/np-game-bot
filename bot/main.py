@@ -15,7 +15,7 @@ from tools.overlay import draw
 
 from .classify import classify_cells
 from .config import ROOT, load_config
-from .device import frame_diff, screenshot, swipe, wait_stable
+from .device import screenshot, swipe, wait_stable
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
 from .solver import best_move
@@ -35,11 +35,15 @@ def main() -> None:
     debug = ROOT / "debug"
     debug.mkdir(exist_ok=True)
 
+    def state_of(img):
+        g = detect_grid(img, cfg)
+        return classify_cells(img, g, cfg).key() if g else None
+
     moves_done = 0
     last_key, rejected = None, set()     # ходи, які гра не прийняла на поточному полі
     last_goal = None
     while True:
-        frame = wait_stable(cfg)
+        frame = wait_stable(cfg, state_of)
         grid = detect_grid(frame, cfg)
         if grid is None:
             print("Поле не знайдено (меню/підказка/анімація) — чекаю…")
@@ -64,15 +68,13 @@ def main() -> None:
               f"(згорить {ev.cleared}, лід {ev.ice}, желе {ev.jelly}, удари по блоках {ev.hits})")
 
         if args.dry_run:
-            while frame_diff(frame, screenshot(cfg)) < cfg.stable_diff:   # чекаємо на хід гравця
+            while state_of(screenshot(cfg)) == state.key():   # чекаємо, поки гравець зробить хід
                 time.sleep(0.3)
             moves_done += 1
         else:
             swipe(cfg, grid.center(*move.a), grid.center(*move.b))
             time.sleep(0.5)
-            after = wait_stable(cfg)
-            g2 = detect_grid(after, cfg)
-            if g2 is not None and classify_cells(after, g2, cfg).key() == state.key():
+            if state_of(wait_stable(cfg, state_of)) == state.key():
                 # поле не змінилося: гра відхилила свайп (хід не витрачено) — більше його не пробуємо
                 rejected.add((move.a, move.b))
                 print("  гра не прийняла цей хід — пробую наступний")

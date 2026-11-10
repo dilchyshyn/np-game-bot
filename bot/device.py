@@ -39,24 +39,37 @@ def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int]) -> None:
          str(p1[0]), str(p1[1]), str(p2[0]), str(p2[1]), str(cfg.swipe_ms))
 
 
-def frame_diff(a: np.ndarray, b: np.ndarray) -> float:
-    """Середня абсолютна різниця двох кадрів на зменшеній копії (0..255)."""
+def frame_diff(a: np.ndarray, b: np.ndarray, roi=None) -> float:
+    """Частка (%) помітно змінених пікселів між кадрами, лише в межах roi (частки екрана).
+
+    Рахуємо саме частку, а не середню різницю: одна фігурка, що падає, — це мала площа,
+    і в середньому по кадру вона губиться. Маскот і таймери поза roi не заважають.
+    """
     if a.shape != b.shape:
-        return 255.0
-    sa = cv2.resize(a, (0, 0), fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
-    sb = cv2.resize(b, (0, 0), fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
-    return float(cv2.absdiff(sa, sb).mean())
+        return 100.0
+    if roi is not None:
+        h, w = a.shape[:2]
+        x0, y0, x1, y1 = int(roi[0] * w), int(roi[1] * h), int(roi[2] * w), int(roi[3] * h)
+        a, b = a[y0:y1, x0:x1], b[y0:y1, x0:x1]
+    d = cv2.absdiff(a, b).max(axis=2)
+    return float((d > 40).mean()) * 100.0
 
 
-def wait_stable(cfg: Config) -> np.ndarray:
-    """Знімає кадри, доки два сусідні не збігаються (анімації та каскади завершились).
+def wait_stable(cfg: Config, state_of=None) -> np.ndarray:
+    """Знімає кадри, доки поле не завмре (анімації та каскади завершились).
 
-    Після тайм-ауту повертає останній кадр — у грі можуть бути нескінченні фонові анімації.
+    Стабільно = мало змінених пікселів у зоні поля І (якщо передано state_of)
+    однаковий розпізнаний стан на двох кадрах поспіль: блиски льоду дають шум у
+    пікселях, але не змінюють розпізнане поле, а хвіст каскаду — змінює.
+    Після тайм-ауту повертає останній кадр.
     """
     deadline = time.monotonic() + cfg.stable_timeout
     prev = screenshot(cfg)
+    prev_key = state_of(prev) if state_of else None
     while True:
         cur = screenshot(cfg)
-        if frame_diff(prev, cur) < cfg.stable_diff or time.monotonic() > deadline:
+        cur_key = state_of(cur) if state_of else None
+        quiet = frame_diff(prev, cur, cfg.board_roi) < cfg.stable_diff
+        if (quiet and cur_key == prev_key) or time.monotonic() > deadline:
             return cur
-        prev = cur
+        prev, prev_key = cur, cur_key

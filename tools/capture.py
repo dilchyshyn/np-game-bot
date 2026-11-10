@@ -40,8 +40,8 @@ def main() -> None:
                 print(f"  adb: {e}; повтор за 2 с")
                 time.sleep(2)
                 continue
-            stable = prev is not None and frame_diff(prev, cur) < cfg.stable_diff
-            new = last_saved is None or frame_diff(last_saved, cur) >= cfg.stable_diff
+            stable = prev is not None and frame_diff(prev, cur, cfg.board_roi) < cfg.stable_diff
+            new = last_saved is None or frame_diff(last_saved, cur, cfg.board_roi) >= cfg.stable_diff
             overdue = time.monotonic() - last_time > args.every
             if new and (stable or args.all or overdue):
                 n += 1
