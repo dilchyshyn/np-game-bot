@@ -1,0 +1,107 @@
+"""Регресійні тести розпізнавання на реальних кадрах гри (tests/data/*.png)."""
+from pathlib import Path
+
+import cv2
+import pytest
+
+from bot.classify import classify_cells
+from bot.config import Config
+from bot.goal import read_goal
+from bot.grid import detect_grid
+from bot.solver import BLOCK, CAGE, EMPTY, ICE, SPECIAL, best_move
+
+DATA = Path(__file__).parent / "data"
+L = "RYGBP"
+
+
+def load(name):
+    path = DATA / name
+    if not path.exists():
+        pytest.skip(f"немає {path}")
+    img = cv2.imread(str(path))
+    cfg = Config()
+    grid = detect_grid(img, cfg)
+    assert grid is not None
+    return img, cfg, grid, classify_cells(img, grid, cfg)
+
+
+def text(s):
+    rows = []
+    for r in range(s.R):
+        row = []
+        for c in range(s.C):
+            v = s.t[r][c]
+            ch = ("." if v is None else "_" if v == EMPTY else "#" if v == BLOCK else "S" if v == SPECIAL else L[v])
+            ch += "i" if s.ov[r][c] & ICE else "c" if s.ov[r][c] & CAGE else ""
+            ch += "~" if s.jelly[r][c] else ""
+            row.append(ch)
+        rows.append(" ".join(row))
+    return rows
+
+
+def test_level9_stones_ice_and_irregular_shape():
+    img, cfg, grid, s = load("level9.png")
+    assert abs(grid.pitch - 89) < 1.5
+    assert text(s) == [
+        ". R P . . . Y P .",
+        "Y G Y G . G Y G Y",
+        "Y R R Gi Yi Pi B G Y",
+        "# R Y Pi Ri Yi G P #",
+        "# G R Y P B Y # #",
+        "# # Pi G R Y # # #",
+        "# # # # B # # # #",
+        "# # # # # # # # #",
+        ". # # # # # # # .",
+    ]
+    assert s.hp[3][0] == 2 and s.hp[4][0] == 1          # смугастий блок міцніший за камінь
+    assert (7, 6) in s.iceblocks
+    goal = read_goal(img, cfg)
+    assert goal.ice and not goal.colors and not goal.jelly
+    m = best_move(s, goal)
+    assert m.events.ice >= 1                             # обраний хід просуває ціль
+
+
+def test_level17_cages_and_jelly():
+    img, cfg, grid, s = load("level17.png")
+    rows = text(s)
+    assert rows[0] == ". G Yc G . B Bc R ."
+    assert rows[5] == "Rc Bc Rc Yc Rc Gc Yc Rc Bc"
+    assert rows[6] == "_~ Yc Yc . . B Yc Gc _~"
+    goal = read_goal(img, cfg)
+    assert goal.jelly and not goal.ice and not goal.colors
+    assert best_move(s, goal).events.jelly >= 1
+
+
+def test_level12_islands_and_specials():
+    img, cfg, grid, s = load("level12.png")
+    assert abs(grid.pitch - 99) < 1.5
+    rows = text(s)
+    assert rows[3] == ". S~ . . Y~ R~ S~ G~"
+    assert rows[4] == ". . . . . . . ."                 # між островами порожній ряд
+    assert read_goal(img, cfg).jelly
+    assert best_move(s, read_goal(img, cfg)) is not None
+
+
+def test_level5_multi_goal():
+    img, cfg, grid, s = load("level5.png")
+    goal = read_goal(img, cfg)
+    assert goal.colors == {0, 2, 3} and goal.ice and not goal.jelly
+
+
+def test_level1_special_is_not_a_stone():
+    img, cfg, grid, s = load("level1.png")
+    assert (grid.rows, grid.cols) == (8, 8)
+    assert s.t[2][1] == SPECIAL
+    assert sum(bool(v & ICE) for row in s.ov for v in row) == 5
+
+
+def test_dimmed_tutorial_screen_is_not_a_board():
+    path = DATA / "tutorial.png"
+    if not path.exists():
+        pytest.skip("немає кадру")
+    assert detect_grid(cv2.imread(str(path)), Config()) is None
+
+
+def test_cell_center_maps_to_screen_pixels():
+    img, cfg, grid, s = load("level9.png")
+    assert abs(grid.center(0, 1)[0] - 177) <= 3 and abs(grid.center(0, 1)[1] - 688) <= 3

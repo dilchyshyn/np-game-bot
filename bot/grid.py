@@ -1,0 +1,113 @@
+"""Динамічний пошук ігрового поля: без жорсткого розміру чи форми сітки.
+
+1. Кольорові фігурки — насичені блоби однакового розміру → крок і фаза решітки.
+2. Кожен вузол решітки в зоні поля перевіряється на «не фон»: так у поле потрапляють
+   і каміння, і окремі острови, а дірки лишаються поза ним.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from .config import Config
+
+
+@dataclass
+class Grid:
+    ox: float                   # центр клітинки (0, 0), px
+    oy: float
+    pitch: float                # крок сітки, px (клітинки квадратні)
+    present: list[list[bool]]   # чи є у вузлі щось, крім фону
+
+    @property
+    def rows(self) -> int:
+        return len(self.present)
+
+    @property
+    def cols(self) -> int:
+        return len(self.present[0])
+
+    def center(self, r: int, c: int) -> tuple[int, int]:
+        """Матриця (рядок, стовпець) → піксель на екрані."""
+        return int(round(self.ox + c * self.pitch)), int(round(self.oy + r * self.pitch))
+
+
+def _roi(img: np.ndarray, frac) -> tuple[int, int, int, int]:
+    h, w = img.shape[:2]
+    return int(frac[0] * w), int(frac[1] * h), int(frac[2] * w), int(frac[3] * h)
+
+
+def _circular_offset(x: np.ndarray, pitch: float) -> float:
+    """Фаза решітки: «середнє» x mod pitch, стійке до переходу через 0."""
+    ang = 2 * np.pi * (x % pitch) / pitch
+    mean = np.arctan2(np.sin(ang).mean(), np.cos(ang).mean())
+    return float((mean % (2 * np.pi)) * pitch / (2 * np.pi))
+
+
+def _fit_lattice(pts: np.ndarray, pitch: float) -> tuple[float, float, float]:
+    """Уточнює (ox, oy, pitch) методом найменших квадратів зі спільним кроком по обох осях."""
+    ox = oy = 0.0
+    for _ in range(3):
+        ox, oy = _circular_offset(pts[:, 0], pitch), _circular_offset(pts[:, 1], pitch)
+        ci = np.round((pts[:, 0] - ox) / pitch)
+        ri = np.round((pts[:, 1] - oy) / pitch)
+        dc, dr = ci - ci.mean(), ri - ri.mean()
+        den = float((dc ** 2).sum() + (dr ** 2).sum())
+        if den == 0:
+            break
+        pitch = float(((dc * (pts[:, 0] - pts[:, 0].mean())).sum()
+                       + (dr * (pts[:, 1] - pts[:, 1].mean())).sum()) / den)
+        ox = float(pts[:, 0].mean() - pitch * ci.mean())
+        oy = float(pts[:, 1].mean() - pitch * ri.mean())
+    return ox, oy, pitch
+
+
+def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
+    """Повертає Grid або None, якщо на кадрі немає ігрового поля."""
+    x0, y0, x1, y1 = _roi(img, cfg.board_roi)
+    hsv = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+
+    # --- 1. решітка за кольоровими фігурками ---
+    mask = cv2.inRange(hsv, (0, cfg.s_min, cfg.v_min), (180, 255, 255))
+    # желе (H 6-17) склеює сусідні фігурки в один блоб — прибираємо його з маски
+    mask[cv2.inRange(hsv[:, :, 0], 6, 17) > 0] = 0
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    min_px = cfg.min_px_frac * img.shape[1]
+    boxes = [cv2.boundingRect(c) for c in cnts]
+    boxes = [b for b in boxes if 0.75 < b[2] / b[3] < 1.33 and min(b[2], b[3]) >= min_px]
+    if len(boxes) < cfg.min_cells:
+        return None
+    side = float(np.median([max(b[2], b[3]) for b in boxes]))
+    boxes = [b for b in boxes if 0.75 * side < max(b[2], b[3]) < 1.25 * side]
+    if len(boxes) < cfg.min_cells:
+        return None
+    pts = np.array([(x + bw / 2, y + bh / 2) for x, y, bw, bh in boxes])
+    d = np.linalg.norm(pts[:, None] - pts[None], axis=2)
+    np.fill_diagonal(d, np.inf)
+    pitch = float(np.median(d.min(axis=1)))
+    if not side * 0.95 < pitch < side * 1.8:
+        return None
+    ox, oy, pitch = _fit_lattice(pts, pitch)
+
+    # --- 2. які вузли решітки належать полю ---
+    h, w = hsv.shape[:2]
+    notbg = (hsv[:, :, 2] > cfg.bg_v_max).astype(np.uint8)
+    half = int(pitch * 0.3)
+    c_lo = int(np.ceil((pitch / 2 - ox) / pitch)); c_hi = int(np.floor((w - pitch / 2 - ox) / pitch))
+    r_lo = int(np.ceil((pitch / 2 - oy) / pitch)); r_hi = int(np.floor((h - pitch / 2 - oy) / pitch))
+    occ = {}
+    for r in range(r_lo, r_hi + 1):
+        for c in range(c_lo, c_hi + 1):
+            cx, cy = int(ox + c * pitch), int(oy + r * pitch)
+            patch = notbg[cy - half:cy + half, cx - half:cx + half]
+            if patch.size and patch.mean() > 0.5:
+                occ[(r, c)] = True
+    if len(occ) < cfg.min_cells:
+        return None
+    rs = [r for r, _ in occ]; cs = [c for _, c in occ]
+    r0, c0 = min(rs), min(cs)
+    present = [[(r, c) in occ for c in range(c0, max(cs) + 1)] for r in range(r0, max(rs) + 1)]
+    return Grid(ox=x0 + ox + c0 * pitch, oy=y0 + oy + r0 * pitch, pitch=pitch, present=present)
