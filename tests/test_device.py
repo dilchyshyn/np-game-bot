@@ -6,7 +6,7 @@ from bot.config import Config
 
 def frame(board=0, mascot=0):
     img = np.zeros((1000, 500, 3), np.uint8)
-    img[400:420, 100:120] = board        # «фігурка» в зоні поля
+    img[400:500, 100:300] = board        # кілька фігурок у зоні поля (~8% її площі)
     img[50:150, 200:300] = mascot        # маскот угорі, поза зоною поля
     return img
 
