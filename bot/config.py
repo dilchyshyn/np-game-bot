@@ -1,0 +1,50 @@
+"""Налаштування бота. Значення за замовчуванням можна перекрити у config.toml.
+
+Пороги підібрані за кадрами з відео гри (888x1920). Області задані частками екрана,
+тож на іншому телефоні їх, імовірно, доведеться трохи зсунути.
+"""
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass
+class Config:
+    # --- ADB ---
+    serial: str = ""              # серійник пристрою, якщо підключено кілька
+    swipe_ms: int = 150
+    stable_diff: float = 1.5      # сер. різниця пікселів (0..255), нижче якої кадри «однакові»
+    stable_timeout: float = 8.0
+
+    # --- пошук сітки ---
+    # область екрана, де шукаємо поле: частки (x0, y0, x1, y1)
+    board_roi: tuple[float, float, float, float] = (0.0, 0.29, 1.0, 0.81)
+    s_min: int = 90               # мін. насиченість «кольорового» пікселя (HSV)
+    v_min: int = 80               # мін. яскравість «кольорового» пікселя (HSV)
+    bg_v_max: int = 75            # яскравість, нижче якої піксель вважається фоном
+    min_px_frac: float = 0.045    # мін. сторона фігурки як частка ширини екрана
+    min_cells: int = 6            # менше вузлів — це не ігрове поле
+
+    # --- ціль рівня: панель «Цілі» ---
+    goal_roi: tuple[float, float, float, float] = (0.04, 0.165, 0.29, 0.26)
+
+    # --- пошук ходу ---
+    depth: int = 3                # на скільки ходів уперед рахувати
+    beam: int = 8                 # скільки найкращих ходів розгортати на кожному рівні
+
+
+def load_config(path: str | Path | None = None) -> Config:
+    cfg = Config()
+    p = Path(path) if path else ROOT / "config.toml"
+    if p.exists():
+        data = tomllib.loads(p.read_text(encoding="utf-8"))
+        known = {f.name for f in fields(Config)}
+        for k, v in data.items():
+            if k not in known:
+                raise KeyError(f"Невідомий параметр у {p.name}: {k}")
+            setattr(cfg, k, tuple(v) if isinstance(v, list) else v)
+    return cfg

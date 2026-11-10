@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.pytest_cache/
+# записані кадри та відео — великі й особисті; еталонні кадри лежать у tests/data/
+samples/
+debug/
+config.toml
