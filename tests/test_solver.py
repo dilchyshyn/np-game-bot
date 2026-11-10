@@ -1,0 +1,137 @@
+from bot.solver import (BLOCK, CAGE, EMPTY, ICE, SPECIAL, UNKNOWN, Goal, State,
+                        best_move, find_moves, gravity, simulate)
+
+N = None  # поза полем
+R, Y, G, B, P = range(5)
+
+
+def pairs(s):
+    return {(m.a, m.b) for m in find_moves(s)}
+
+
+def test_simple_match_and_no_duplicates():
+    s = State([[R, R, Y, R],
+               [G, B, P, Y]])
+    assert pairs(s) == {((0, 2), (0, 3))}
+
+
+def test_hole_breaks_run_and_cannot_be_swapped_into():
+    s = State([[R, R, N, R],
+               [G, B, R, Y]])
+    assert find_moves(s) == []
+
+
+def test_block_breaks_run():
+    s = State([[R, R, BLOCK, R],
+               [G, B, R, Y],
+               [Y, G, B, P]])
+    assert find_moves(s) == []
+
+
+def test_square_2x2_is_a_match():
+    s = State([[R, R, G],
+               [R, Y, R],
+               [G, B, P]])
+    assert ((1, 1), (1, 2)) in pairs(s)
+
+
+def test_locked_piece_matches_but_does_not_move():
+    ov = [[0, ICE, 0, 0],
+          [0, 0, 0, 0]]
+    s = State([[R, R, Y, R],
+               [G, B, P, Y]], ov=ov)
+    res = simulate(s, (0, 2), (0, 3))
+    assert res and res[1].ice == 1                     # лід знято збігом
+    assert simulate(s, (0, 1), (1, 1)) is None         # заморожену фігурку не посунути
+    caged = State([[R, Y, R, R], [G, B, P, Y]], ov=[[0, CAGE, 0, 0], [0, 0, 0, 0]])
+    assert find_moves(caged) == []                     # єдиний хід вимагав би зсунути фігурку в ґратах
+
+
+def test_jelly_spreads_over_whole_match():
+    jelly = [[True, False, False, False],
+             [False, False, False, False]]
+    s = State([[R, R, Y, R],
+               [G, B, P, Y]], jelly=jelly)
+    after, ev = simulate(s, (0, 2), (0, 3))
+    assert ev.jelly == 2
+    assert after.jelly[0][:3] == [True, True, True]
+
+
+def test_match_damages_adjacent_blocks_and_ice_block_counts_as_ice():
+    s = State([[R, R, Y, R],
+               [BLOCK, BLOCK, P, Y]], hp=[[0, 0, 0, 0], [1, 2, 0, 0]], iceblocks={(1, 0)})
+    after, ev = simulate(s, (0, 2), (0, 3))
+    assert ev.hits == 2 and ev.ice == 1
+    assert after.hp[1][1] == 1 and after.t[1][1] == BLOCK   # міцний блок лише надбито
+
+
+def test_gravity_stops_at_blocks_and_refills_unknown():
+    s = State([[R, G],
+               [BLOCK, EMPTY],
+               [EMPTY, EMPTY]])
+    gravity(s)
+    assert [row[0] for row in s.t] == [R, BLOCK, EMPTY]     # під блокером лишилось порожньо
+    assert [row[1] for row in s.t] == [UNKNOWN, UNKNOWN, G]
+
+
+def test_gravity_respects_islands():
+    s = State([[R], [N], [EMPTY]])
+    gravity(s)
+    assert s.t[0][0] == R and s.t[2][0] == UNKNOWN          # крізь дірку фігурка не падає
+
+
+def test_line_of_four_creates_special():
+    s = State([[R, R, Y, R, R],
+               [G, B, R, Y, G]])
+    after, ev = simulate(s, (0, 2), (1, 2))
+    assert ev.created > 0
+    assert sum(v == SPECIAL for row in after.t for v in row) == 1
+
+
+def test_special_can_be_activated_by_swap():
+    s = State([[SPECIAL, R, G],
+               [B, Y, P]])
+    assert ((0, 0), (0, 1)) in pairs(s)
+
+
+def test_goal_decides_between_moves():
+    s = State([[R, R, Y, R, G, B],
+               [P, P, B, P, Y, G],
+               [G, Y, G, B, P, Y]])
+    reds = best_move(s, Goal(colors={R}), depth=1)
+    purples = best_move(s, Goal(colors={P}), depth=1)
+    assert (reds.a, reds.b) == ((0, 2), (0, 3))
+    assert (purples.a, purples.b) == ((1, 2), (1, 3))
+
+
+def test_ice_goal_prefers_ice_over_plain_match():
+    t = [[R, R, Y, R, G, G],
+         [G, B, R, P, B, Y],
+         [P, P, G, P, Y, B]]
+    ov = [[0] * 6, [0] * 6, [ICE, 0, 0, 0, 0, 0]]
+    m = best_move(State(t, ov=ov), Goal(ice=True), depth=1)
+    assert {m.a, m.b} == {(2, 2), (2, 3)}                   # три фіолетові з льодом
+    m = best_move(State(t, ov=ov), Goal(colors={R}), depth=1)
+    assert {m.a, m.b} == {(0, 2), (1, 2)}
+
+
+def test_lookahead_prefers_move_that_sets_up_goal():
+    # обидва перші ходи нічого не дають цілі, але лише після жовтого (ряд 0)
+    # червона фігурка падає і відкриває збіг із замороженою
+    t = [[Y, Y, R, Y],
+         [G, B, P, G],
+         [R, R, G, R],
+         [B, B, P, B],
+         [G, P, B, G]]
+    ov = [[0] * 4, [0] * 4, [0, ICE, 0, 0], [0] * 4, [0] * 4]
+    s = State(t, ov=ov)
+    shallow = best_move(s, Goal(ice=True), depth=1)
+    deep = best_move(s, Goal(ice=True), depth=2)
+    assert deep.score >= shallow.score
+    assert deep.score >= deep.value
+
+
+def test_exclude_skips_rejected_moves():
+    s = State([[R, R, Y, R],
+               [G, B, P, Y]])
+    assert best_move(s, exclude={((0, 2), (0, 3))}) is None
