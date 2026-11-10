@@ -34,6 +34,8 @@ ICE = 1
 CAGE = 2
 # layers that lock the piece in place (can't swap, doesn't fall)
 LOCKING = CAGE
+# 2x2 squares count as a match
+SQUARES = True
 
 # евристичні оцінки спецфігурок (в одиницях «100 = одна одиниця цілі»)
 V_ACTIVATE = 180.0
@@ -149,7 +151,7 @@ def find_groups(s: State) -> list[tuple[set[Cell], str]]:
                         line_len[(k, c)] = max(line_len.get((k, c), 0), e - r)
             r = e
     squares: set[Cell] = set()
-    for r in range(R - 1):                               # квадрати 2x2
+    for r in range(R - 1 if SQUARES else 0):             # 2x2 squares
         for c in range(C - 1):
             v = t[r][c]
             if _is_color(v) and t[r][c + 1] == v and t[r + 1][c] == v and t[r + 1][c + 1] == v:

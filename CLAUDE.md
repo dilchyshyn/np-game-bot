@@ -48,7 +48,7 @@ Environment: Fedora/Wayland, Python 3.15 in `.venv`. No 3.15 wheels for `pyyaml`
 
 Inferred from videos, not documentation — if `tools.replay` on recordings disagrees, fix `solver.py`:
 
-- match = line of 3+ or 2×2 square; line 4 / square / L-T / line 5 create a special piece;
+- match = line of 3+ or 2×2 square (`SQUARES`; replay on all 6 videos: 72/105 explained with squares vs 69/105 without — weak evidence, recheck on user's recordings); line 4 / square / L-T / line 5 create a special piece;
 - ice is a **floor layer** of the cell: the piece on it swaps and falls normally, the ice stays; a match on the cell breaks it (replay: humans swap iced pieces — 43/56 explained vs 36/56 with ice locking);
 - cage **locks** the piece (no swap, no falling), still matches; a match removes it with the piece (15/29 vs 5/29 without locking);
 - jelly **spreads**: if any cell of a match has jelly, the whole match gets jelly (goal = cover N cells);
@@ -57,7 +57,7 @@ Inferred from videos, not documentation — if `tools.replay` on recordings disa
 
 Known simplifications: special piece type not distinguished (activation scored by constant `V_ACTIVATE`), boosters unused, goal counters and remaining moves not read.
 
-Replay baseline (ice levels 1, 3, 5, 9): 43/56 transitions explained, 97.6% cell agreement on them. Remaining unexplained ones are mostly special-piece activations (effects not modelled) and cascades from unknown refills. To test a rule hypothesis, flip it in `solver.py` and compare replay numbers before/after.
+Replay baseline (ice levels 1, 3, 5, 9): 43/56 transitions explained, 97.6% cell agreement on them. Remaining unexplained ones are mostly special-piece activations (effects not modelled) and cascades from unknown refills. Video-based tuning is only a rough check (user's view too): real calibration happens on the user's own recordings. To test a rule hypothesis, flip it in `solver.py` and compare replay numbers before/after.
 
 ## Calibration
 
