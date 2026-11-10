@@ -35,16 +35,17 @@ def test_square_2x2_is_a_match():
     assert ((1, 1), (1, 2)) in pairs(s)
 
 
-def test_locked_piece_matches_but_does_not_move():
+def test_ice_is_floor_layer_and_cage_locks():
     ov = [[0, ICE, 0, 0],
           [0, 0, 0, 0]]
     s = State([[R, R, Y, R],
                [G, B, P, Y]], ov=ov)
     res = simulate(s, (0, 2), (0, 3))
-    assert res and res[1].ice == 1                     # лід знято збігом
-    assert simulate(s, (0, 1), (1, 1)) is None         # заморожену фігурку не посунути
+    assert res and res[1].ice == 1                     # ice broken by the match
+    assert s.movable(0, 1)                             # iced piece can still be swapped
     caged = State([[R, Y, R, R], [G, B, P, Y]], ov=[[0, CAGE, 0, 0], [0, 0, 0, 0]])
-    assert find_moves(caged) == []                     # єдиний хід вимагав би зсунути фігурку в ґратах
+    assert not caged.movable(0, 1)
+    assert find_moves(caged) == []                     # the only match needs the caged piece to move
 
 
 def test_jelly_spreads_over_whole_match():
@@ -135,3 +136,18 @@ def test_exclude_skips_rejected_moves():
     s = State([[R, R, Y, R],
                [G, B, P, Y]])
     assert best_move(s, exclude={((0, 2), (0, 3))}) is None
+
+
+def test_ice_stays_in_cell_when_piece_falls_away():
+    s = State([[Y, G],
+               [R, B],
+               [EMPTY, P]], ov=[[0, 0], [ICE, 0], [0, 0]])
+    gravity(s)
+    assert s.t[2][0] == R and s.t[1][0] == Y           # pieces fell...
+    assert s.ov[1][0] == ICE and s.ov[2][0] == 0       # ...the ice did not
+
+
+def test_caged_piece_holds_its_column():
+    s = State([[Y], [R], [EMPTY]], ov=[[0], [CAGE], [0]])
+    gravity(s)
+    assert [row[0] for row in s.t] == [Y, R, EMPTY]

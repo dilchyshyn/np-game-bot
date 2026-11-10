@@ -1,18 +1,21 @@
-"""Симулятор і пошук ходів для Match-3 «Грай як чемпіон» на полі довільної форми.
+"""Match-3 simulator and move search for «Грай як чемпіон» on boards of any shape.
 
-Модель клітинки (State.t):
-    None      поза полем (дірка)            EMPTY    порожня клітинка поля
-    BLOCK     блокер (камінь, брила льоду)  0..4     кольорова фігурка
-    SPECIAL   спецфігурка (ракета тощо)     UNKNOWN  фігурка, що впаде згори (колір невідомий)
-Шари: State.ov — ICE/CAGE (фігурка заблокована: не рухається, але збігається),
-      State.jelly — желе під клітинкою, State.hp — міцність блокера.
+Cell content (State.t):
+    None     outside the board (hole)          EMPTY    empty board cell
+    BLOCK    blocker (stone, ice block)        0..4     coloured piece
+    SPECIAL  special piece (rocket etc.)       UNKNOWN  refill from above (colour unknown)
+Layers: State.ov — per-cell ICE / CAGE flags, State.jelly — jelly under the cell,
+        State.hp — blocker strength.
 
-Правила, закладені в симуляцію (виведені з відео; уточнюються на реальних записах):
-  * збіг = ряд із 3+ або квадрат 2x2 одного кольору;
-  * збіг знімає лід/ґрати разом із фігуркою, б'є сусідні блокери на 1;
-  * желе: якщо у збігу є клітинка з желе — воно поширюється на всі клітинки збігу;
-  * фігурки падають вертикально, заблоковані та блокери тримають стовпець;
-  * згори падають фігурки невідомого кольору — на них розрахунок не спирається.
+Rules (inferred from videos and checked with tools.replay):
+  * match = line of 3+ or 2x2 square of one colour;
+  * ICE is a floor layer of the cell: the piece on it moves and falls normally, ice stays
+    in the cell; a match on that cell breaks it (replay: humans swap iced pieces);
+  * CAGE locks the piece: it can't be swapped and doesn't fall, but still matches;
+    a match removes the cage with the piece (replay: humans never swap caged pieces);
+  * a match hits adjacent blockers by 1;
+  * jelly spreads: if any cell of a match has jelly, the whole match gets jelly;
+  * pieces fall straight down; refills are UNKNOWN and never assumed to match.
 """
 from __future__ import annotations
 
@@ -29,6 +32,8 @@ COLORS = ("red", "yellow", "green", "blue", "purple")
 
 ICE = 1
 CAGE = 2
+# layers that lock the piece in place (can't swap, doesn't fall)
+LOCKING = CAGE
 
 # евристичні оцінки спецфігурок (в одиницях «100 = одна одиниця цілі»)
 V_ACTIVATE = 180.0
@@ -61,7 +66,7 @@ class State:
         if not self.inside(r, c):
             return False
         v = self.t[r][c]
-        return v is not None and v >= 0 and not self.ov[r][c]
+        return v is not None and v >= 0 and not self.ov[r][c] & LOCKING
 
 
 @dataclass
@@ -186,7 +191,7 @@ def gravity(s: State) -> None:
                 r2 -= 1
             if r2 < 0 or t[r2][c] is None:
                 t[r][c] = UNKNOWN                      # верх сегмента: падає нова фігурка
-            elif t[r2][c] == BLOCK or ov[r2][c]:
+            elif t[r2][c] == BLOCK or ov[r2][c] & LOCKING:
                 continue                               # під блокером лишається порожньо
             else:
                 t[r][c], t[r2][c] = t[r2][c], EMPTY
