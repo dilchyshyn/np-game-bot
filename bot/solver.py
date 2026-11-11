@@ -31,6 +31,9 @@ BLOCK = -1
 SPECIAL = 5
 UNKNOWN = 6
 ITEM = 7
+# special pieces with a recognised type (SPECIAL = type not recognised)
+ROCKET_H, ROCKET_V, PROP, BOMB, BALL = 10, 11, 12, 13, 14
+ROCKETS = (ROCKET_H, ROCKET_V)
 COLORS = ("red", "yellow", "green", "blue", "purple")
 
 ICE = 1
@@ -39,10 +42,26 @@ CAGE = 2
 LOCKING = CAGE
 # 2x2 squares count as a match
 SQUARES = True
+# a line of 4 creates a rocket that flies ALONG the line (False: across it)
+ROCKET_ALONG = True
+# a special activated on a jelly cell spreads jelly over everything it clears
+BLAST_JELLY = True
+# a blast on a caged piece removes only the cage (False: cage and piece, like a match)
+BLAST_KEEPS_CAGED = True
+# cells a propeller clears next to itself before flying, and how many targets it then hits
+PROP_TARGETS = 2
 
 # евристичні оцінки спецфігурок (в одиницях «100 = одна одиниця цілі»)
 V_ACTIVATE = 180.0
-V_CREATE = {"line4": 90.0, "square": 90.0, "lt": 120.0, "line5": 160.0}
+V_CREATE = {"line4h": 90.0, "line4v": 90.0, "square": 90.0, "lt": 120.0, "line5": 160.0}
+
+
+def created_kind(shape: str) -> int:
+    if shape == "line4h":
+        return ROCKET_H if ROCKET_ALONG else ROCKET_V
+    if shape == "line4v":
+        return ROCKET_V if ROCKET_ALONG else ROCKET_H
+    return {"square": PROP, "lt": BOMB, "line5": BALL}[shape]
 FUTURE = 0.5   # вага наступних ходів: нові фігурки випадкові, тож далекі плани ненадійні
 
 
@@ -96,6 +115,8 @@ class Events:
     cleared: int = 0
     created: float = 0.0
     activated: int = 0
+    fly: int = 0                  # propeller hits on targets it picks itself (not simulated)
+    bonus: float = 0.0            # rough extra worth of combos that are not simulated cell by cell
     drop: int = 0                 # items collected at the bottom
     sink: int = 0                 # rows the items moved down
 
@@ -108,6 +129,7 @@ class Events:
         v += (100.0 if g.blocks else 25.0) * self.hits      # блокери варто бити завжди: відкривають поле
         v += 15.0 * self.cage
         v += self.created + V_ACTIVATE * self.activated
+        v += (100.0 if any_goal else 30.0) * self.fly + self.bonus
         if g.drop:
             v += 300.0 * self.drop + 40.0 * self.sink
         return v
@@ -125,6 +147,10 @@ class Move:
 
 def _is_color(v) -> bool:
     return v is not None and 0 <= v <= 4
+
+
+def is_special(v) -> bool:
+    return v == SPECIAL or (v is not None and v >= ROCKET_H)
 
 
 def find_groups(s: State) -> list[tuple[set[Cell], str]]:
@@ -181,7 +207,7 @@ def find_groups(s: State) -> list[tuple[set[Cell], str]]:
         elif grp & in_h and grp & in_v:
             shape = "lt"
         elif longest == 4:
-            shape = "line4"
+            shape = "line4h" if grp & in_h else "line4v"
         elif grp & squares:
             shape = "square"
         else:
@@ -223,6 +249,117 @@ def _hit_blocks(s: State, cells: set[Cell], ev: Events) -> None:
                 ev.ice += 1
 
 
+def _blast(s: State, cells, ev: Events, jelly: bool, chain: list) -> None:
+    """A special's effect on a set of cells (not a match: no damage to neighbours)."""
+    for r, c in cells:
+        if not s.inside(r, c) or s.t[r][c] is None:
+            continue
+        v = s.t[r][c]
+        if jelly and BLAST_JELLY and not s.jelly[r][c] and v != BLOCK:
+            s.jelly[r][c] = True
+            ev.jelly += 1
+        if s.ov[r][c] & ICE:
+            s.ov[r][c] &= ~ICE
+            ev.ice += 1
+        if v == BLOCK:
+            s.hp[r][c] -= 1
+            ev.hits += 1
+            if s.hp[r][c] <= 0:
+                s.t[r][c] = EMPTY
+                if (r, c) in s.iceblocks:
+                    s.iceblocks.discard((r, c))
+                    ev.ice += 1
+            continue
+        if s.ov[r][c] & CAGE:
+            s.ov[r][c] &= ~CAGE
+            ev.cage += 1
+            if BLAST_KEEPS_CAGED:
+                continue
+        if _is_color(v) or v == UNKNOWN:
+            if v != UNKNOWN:
+                ev.colors[v] += 1
+            ev.cleared += 1
+            s.t[r][c] = EMPTY
+        elif is_special(v):
+            s.t[r][c] = EMPTY
+            chain.append(((r, c), v))
+
+
+def _area(cell: Cell, k: int) -> list[Cell]:
+    return [(cell[0] + dr, cell[1] + dc) for dr in range(-k, k + 1) for dc in range(-k, k + 1)]
+
+
+def _cross(cell: Cell) -> list[Cell]:
+    r, c = cell
+    return [(r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)]
+
+
+def _most_common_colour(s: State) -> int | None:
+    n = [0] * 5
+    for row in s.t:
+        for v in row:
+            if _is_color(v):
+                n[v] += 1
+    return max(range(5), key=n.__getitem__) if any(n) else None
+
+
+def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int | None = None) -> None:
+    """One special going off at `cell` (already removed from the board)."""
+    r, c = cell
+    jelly = s.jelly[r][c]
+    if kind == ROCKET_H:
+        _blast(s, [(r, k) for k in range(s.C)], ev, jelly, chain)
+    elif kind == ROCKET_V:
+        _blast(s, [(k, c) for k in range(s.R)], ev, jelly, chain)
+    elif kind == BOMB:
+        _blast(s, _area(cell, 1), ev, jelly, chain)
+    elif kind == PROP:
+        _blast(s, [cell] + _cross(cell), ev, jelly, chain)
+        ev.fly += PROP_TARGETS
+    elif kind == BALL:
+        colour = _most_common_colour(s) if colour is None else colour
+        _blast(s, [(i, j) for i in range(s.R) for j in range(s.C) if s.t[i][j] == colour], ev, jelly, chain)
+    else:
+        ev.activated += 1                              # type not recognised: constant worth
+
+
+def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> None:
+    """Two specials swapped onto each other at `cell` (user + Royal Match rules; propeller and
+    ball combos are approximated: their carried effect lands on cells the game picks)."""
+    r, c = cell
+    jelly = s.jelly[r][c]
+    kinds = {k1, k2}
+    if SPECIAL in kinds:
+        ev.activated += 2
+    elif k1 == BALL and k2 == BALL:
+        _blast(s, [(i, j) for i in range(s.R) for j in range(s.C)], ev, jelly, chain)
+    elif BALL in kinds:
+        colour = _most_common_colour(s)
+        n = sum(v == colour for row in s.t for v in row)
+        _blast(s, [(i, j) for i in range(s.R) for j in range(s.C) if s.t[i][j] == colour], ev, jelly, chain)
+        ev.bonus += 60.0 * n
+    elif k1 == PROP and k2 == PROP:
+        _blast(s, [cell] + _cross(cell), ev, jelly, chain)
+        ev.fly += 2 * PROP_TARGETS
+    elif PROP in kinds:
+        _blast(s, [cell] + _cross(cell), ev, jelly, chain)
+        ev.fly += 1
+        ev.bonus += 250.0                              # a rocket/bomb delivered to a goal cell
+    elif k1 == BOMB and k2 == BOMB:
+        _blast(s, _area(cell, 2), ev, jelly, chain)
+    elif BOMB in kinds:                                # rocket + bomb: three rows and three columns
+        _blast(s, [(i, j) for i in range(s.R) for j in range(s.C) if abs(i - r) <= 1 or abs(j - c) <= 1],
+               ev, jelly, chain)
+    else:                                              # rocket + rocket: row and column
+        _blast(s, [(r, k) for k in range(s.C)] + [(k, c) for k in range(s.R)], ev, jelly, chain)
+
+
+def _run_chain(s: State, ev: Events, chain: list) -> None:
+    while chain:
+        cell, kind = chain.pop()
+        _fire(s, cell, kind, ev, chain)
+
+
 def resolve(s: State, ev: Events, origin: tuple[Cell, Cell] | None = None) -> None:
     """Знімає всі збіги, застосовує падіння та каскади, накопичує події в ev."""
     first = True
@@ -233,7 +370,7 @@ def resolve(s: State, ev: Events, origin: tuple[Cell, Cell] | None = None) -> No
             if not find_groups(s):
                 return
             continue
-        spawn: list[Cell] = []
+        spawn: list[tuple[Cell, int]] = []
         for grp, shape in groups:
             if any(s.jelly[r][c] for r, c in grp):
                 for r, c in grp:
@@ -251,10 +388,10 @@ def resolve(s: State, ev: Events, origin: tuple[Cell, Cell] | None = None) -> No
             _hit_blocks(s, grp, ev)
             if shape in V_CREATE:
                 at = next((x for x in (origin or ()) if x in grp), min(grp)) if first else min(grp)
-                spawn.append(at)
+                spawn.append((at, created_kind(shape)))
                 ev.created += V_CREATE[shape]
-        for r, c in spawn:
-            s.t[r][c] = SPECIAL
+        for (r, c), kind in spawn:
+            s.t[r][c] = kind
         first = False
         gravity(s)
 
@@ -278,27 +415,33 @@ def _collect_items(s: State, ev: Events, depth_before: int) -> None:
 
 
 def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
-    """Результат свайпу a<->b або None, якщо хід неможливий."""
+    """Result of swiping a<->b, or of tapping a special when a == b; None if the move is impossible."""
     if not (s.movable(*a) and s.movable(*b)):
         return None
     va, vb = s.t[a[0]][a[1]], s.t[b[0]][b[1]]
-    if UNKNOWN in (va, vb) or (va == vb and va != SPECIAL):
+    if a == b:
+        if not is_special(va):
+            return None
+    elif UNKNOWN in (va, vb) or (va == vb and not is_special(va)):
         return None
     n, ev = s.copy(), Events()
     depth = sum(r for r, _ in _items(s))
     n.t[a[0]][a[1]], n.t[b[0]][b[1]] = vb, va
-    if SPECIAL in (va, vb):
-        # ефект спецфігурки залежить від її типу, якого ми ще не розрізняємо:
-        # вважаємо, що вона зникає, а її користь оцінюємо константою V_ACTIVATE
-        for cell in (a, b):
-            if n.t[cell[0]][cell[1]] == SPECIAL:
-                n.t[cell[0]][cell[1]] = EMPTY
-                ev.activated += 1
-        resolve(n, ev, (a, b))
-        _collect_items(n, ev, depth)
-        return n, ev
-    if not any(a in grp or b in grp for grp, _ in find_groups(n)):
+    chain: list = []
+    if a == b:
+        n.t[a[0]][a[1]] = EMPTY
+        _fire(n, a, va, ev, chain)
+    elif is_special(va) and is_special(vb):
+        n.t[a[0]][a[1]] = n.t[b[0]][b[1]] = EMPTY
+        _combo(n, b, va, vb, ev, chain)
+    elif is_special(va) or is_special(vb):
+        # the special moves to the other cell and goes off there; a ball takes the colour it met
+        at, kind, other = (b, va, vb) if is_special(va) else (a, vb, va)
+        n.t[at[0]][at[1]] = EMPTY
+        _fire(n, at, kind, ev, chain, other if _is_color(other) else None)
+    elif not any(a in grp or b in grp for grp, _ in find_groups(n)):
         return None
+    _run_chain(n, ev, chain)
     resolve(n, ev, (a, b))
     _collect_items(n, ev, depth)
     return n, ev
@@ -311,7 +454,7 @@ def find_moves(s: State, goal: Goal | None = None) -> list[Move]:
         for c in range(s.C):
             if not s.movable(r, c):
                 continue
-            for b in ((r, c + 1), (r + 1, c)):           # лише вправо/вниз — без дублів
+            for b in ((r, c + 1), (r + 1, c), (r, c)):   # right/down only (no duplicates) + tap
                 res = simulate(s, (r, c), b)
                 if res:
                     m = Move((r, c), b, res[1], after=res[0])

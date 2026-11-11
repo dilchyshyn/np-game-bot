@@ -30,7 +30,7 @@ Game attempts and per-level moves are limited. **Never run live swipes to test s
 ## Commands
 
 ```bash
-.venv/bin/python -m pytest -q                          # all tests (39)
+.venv/bin/python -m pytest -q                          # all tests (42)
 .venv/bin/python -m pyflakes bot tools tests           # lint
 .venv/bin/python -m tools.capture --all                # record frames while a human plays → samples/<timestamp>/
 .venv/bin/python -m tools.overlay samples/**/*.png     # recognition + chosen move drawn → debug/

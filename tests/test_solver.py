@@ -1,4 +1,4 @@
-from bot.solver import (BLOCK, CAGE, EMPTY, ICE, SPECIAL, UNKNOWN, Goal, State,
+from bot.solver import (BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ROCKET_H, ROCKET_V, SPECIAL, UNKNOWN, Goal, State,
                         best_move, find_moves, gravity, simulate)
 
 N = None  # поза полем
@@ -86,7 +86,7 @@ def test_line_of_four_creates_special():
                [G, B, R, Y, G]])
     after, ev = simulate(s, (0, 2), (1, 2))
     assert ev.created > 0
-    assert sum(v == SPECIAL for row in after.t for v in row) == 1
+    assert sum(v == BALL for row in after.t for v in row) == 1        # five in a row
 
 
 def test_special_can_be_activated_by_swap():
@@ -151,3 +151,33 @@ def test_caged_piece_holds_its_column():
     s = State([[Y], [R], [EMPTY]], ov=[[0], [CAGE], [0]])
     gravity(s)
     assert [row[0] for row in s.t] == [Y, R, EMPTY]
+
+
+def test_rocket_clears_its_row_and_can_be_tapped():
+    s = State([[G, B, Y, P],
+               [R, ROCKET_H, G, B],
+               [Y, G, B, R]])
+    after, ev = simulate(s, (1, 1), (1, 1))                 # tap
+    assert ev.cleared == 3 and after.t[2] == [Y, G, B, R]
+    after, ev = simulate(s, (1, 1), (0, 1))                 # swap up: fires in row 0
+    assert ev.cleared == 3 and after.t[2] == [Y, G, B, R]
+
+
+def test_bomb_is_3x3_and_chains_into_a_rocket():
+    s = State([[G, B, Y, P, R],
+               [R, BOMB, G, B, Y],
+               [Y, G, ROCKET_V, R, P],
+               [B, Y, P, G, B]])
+    after, ev = simulate(s, (1, 1), (1, 1))
+    # 3x3 around (1,1) minus the bomb and the rocket = 7 pieces, the rocket then takes (3,2)
+    assert ev.cleared == 8
+
+
+def test_two_bombs_clear_5x5_and_blast_spreads_jelly():
+    t = [[R, G, B, Y, P, R, G][(r + c) % 7:] + [R, G, B, Y, P, R, G][:(r + c) % 7] for r in range(7) for c in [0]]
+    t = [[(r * 2 + c * 3) % 5 for c in range(7)] for r in range(7)]
+    t[3][3], t[3][4] = BOMB, BOMB
+    jelly = [[False] * 7 for _ in range(7)]
+    jelly[3][4] = True
+    after, ev = simulate(State(t, jelly=jelly), (3, 3), (3, 4))
+    assert ev.cleared == 23 and ev.jelly == 24               # 5x5 around (3,4), one cell had jelly

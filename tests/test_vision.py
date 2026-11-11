@@ -8,7 +8,8 @@ from bot.classify import classify_cells
 from bot.config import Config
 from bot.goal import read_goal
 from bot.grid import detect_grid
-from bot.solver import BLOCK, CAGE, EMPTY, ICE, ITEM, SPECIAL, best_move
+from bot.solver import (BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, PROP, ROCKET_V, best_move,
+                        is_special)
 
 DATA = Path(__file__).parent / "data"
 L = "RYGBP"
@@ -31,7 +32,7 @@ def text(s):
         row = []
         for c in range(s.C):
             v = s.t[r][c]
-            ch = ("." if v is None else "_" if v == EMPTY else "#" if v == BLOCK else "S" if v == SPECIAL
+            ch = ("." if v is None else "_" if v == EMPTY else "#" if v == BLOCK else "S" if is_special(v)
                   else "N" if v == ITEM else L[v])
             ch += "i" if s.ov[r][c] & ICE else "c" if s.ov[r][c] & CAGE else ""
             ch += "~" if s.jelly[r][c] else ""
@@ -58,7 +59,7 @@ def test_level9_stones_ice_and_irregular_shape():
     assert (7, 6) in s.iceblocks
     goal = read_goal(img, cfg)
     assert goal.ice and not goal.colors and not goal.jelly
-    m = best_move(s, goal)
+    m = best_move(s, goal, depth=1)
     assert m.events.ice >= 1                             # обраний хід просуває ціль
 
 
@@ -92,7 +93,7 @@ def test_level5_multi_goal():
 def test_level1_special_is_not_a_stone():
     img, cfg, grid, s = load("level1.png")
     assert (grid.rows, grid.cols) == (8, 8)
-    assert s.t[2][1] == SPECIAL
+    assert is_special(s.t[2][1])
     assert sum(bool(v & ICE) for row in s.ov for v in row) == 5
 
 
@@ -121,6 +122,7 @@ def test_android_level22_drop_goal_and_item():
     assert rows[0] == "Y Y B Rc R Y B"
     assert rows[3] == "G B N R G B Y"
     assert rows[5] == "R G S R R B G"
+    assert s.t[5][2] == ROCKET_V
     assert rows[8] == "Bc Bc Y Rc B Gc Rc"
     goal = read_goal(img, cfg)
     assert goal.drop and not goal.colors and not goal.ice and not goal.jelly
@@ -152,6 +154,7 @@ def test_android_level24_shaped_board_with_notches():
     assert rows[2] == "Yc Pc R Y R R B Pc Pc Y Bc"
     assert rows[3] == ". G G . P Y Y . G G ."          # notches closed by cages are holes
     assert rows[5] == "P G Y Yc P P S G Y P G"
+    assert s.t[5][6] == BOMB
     assert read_goal(img, cfg).jelly
 
 
@@ -163,4 +166,5 @@ def test_android_level26_pink_blocks():
     assert rows[3] == "B R R # # B Y R"
     assert rows[7] == "G S R Y~ G~ B Y Y"
     assert sum(v == BLOCK for row in s.t for v in row) == 8
+    assert s.t[7][1] != PROP and is_special(s.t[7][1])       # colour ball
     assert read_goal(img, cfg).jelly

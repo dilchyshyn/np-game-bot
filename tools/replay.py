@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import argparse
-import pickle
 import subprocess
 from collections import Counter
 from dataclasses import dataclass
@@ -26,9 +25,11 @@ from bot.classify import classify_cells
 from bot.config import Config, load_config
 from bot.goal import read_goal
 from bot.grid import Grid, detect_grid
-from bot.solver import BLOCK, CAGE, EMPTY, ICE, ITEM, SPECIAL, UNKNOWN, Move, State, best_move, find_moves
+from bot.solver import (BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, PROP, ROCKET_H, ROCKET_V, SPECIAL, UNKNOWN, Move,
+                        State, best_move, find_moves, is_special)
 
 L = "RYGBP"
+SPECIAL_CODE = {SPECIAL: "S", ROCKET_H: "→", ROCKET_V: "↓", PROP: "✣", BOMB: "✹", BALL: "◎"}
 
 # `adb shell screenrecord` on the user's phone (Xiaomi, 1220x2712) stores display-boosted colours:
 # more saturated than `screencap`, enough to push blue pieces into the ice hue band. This matrix
@@ -73,8 +74,8 @@ def frames_from(path: Path, fps: float):
 
 def cell_code(s: State, r: int, c: int) -> str:
     v = s.t[r][c]
-    ch = ("." if v is None else "_" if v == EMPTY else "#" if v == BLOCK else "S" if v == SPECIAL
-          else "?" if v == UNKNOWN else "N" if v == ITEM else L[v])
+    ch = ("." if v is None else "_" if v == EMPTY else "#" if v == BLOCK else "?" if v == UNKNOWN
+          else "N" if v == ITEM else SPECIAL_CODE[v] if is_special(v) else L[v])
     ch += "i" if s.ov[r][c] & ICE else "c" if s.ov[r][c] & CAGE else ""
     return ch + ("~" if s.jelly[r][c] else "")
 
@@ -88,7 +89,7 @@ def compare(pred: State, real: State) -> tuple[int, int, list[tuple[tuple[int, i
             if pred.t[r][c] in (UNKNOWN, None):
                 continue
             # спецфігурку після вибуху не моделюємо точно — її клітинку не оцінюємо
-            if pred.t[r][c] == SPECIAL:
+            if is_special(pred.t[r][c]):
                 continue
             total += 1
             a, b = cell_code(pred, r, c), cell_code(real, r, c)
@@ -111,8 +112,9 @@ class Step:
     after: State
 
 
-def stable_states(frames, cfg: Config):
-    """Stable states: the same recognised state on two consecutive frames → (name, grid, state, goal)."""
+def stable_states(frames, cfg: Config, every: bool = False):
+    """Stable states: the same recognised state on two consecutive frames → (name, img, grid, state).
+    `every` — the frames are already known to be stable (extracted earlier): take each one."""
     prev_key = None
     last_emitted = None
     for name, img in frames:
@@ -122,22 +124,27 @@ def stable_states(frames, cfg: Config):
             continue
         s = classify_cells(img, grid, cfg)
         key = (grid.rows, grid.cols, s.key())
-        if key == prev_key and key != last_emitted:
+        if (every or key == prev_key) and key != last_emitted:
             last_emitted = key
-            yield name, grid, s, read_goal(img, cfg)
+            yield name, img, grid, s
         prev_key = key
 
 
-def cached_states(path: Path, cfg: Config, fps: float) -> list:
-    """Recognition of a long video takes minutes; rule experiments only need the stable states.
-    They are cached next to the source as `<name>.states-<fps>.pkl` (delete after changing recognition)."""
-    src = path if path.is_file() else path / "frames"
-    cache = src.with_name(f"{src.name}.states-{fps:g}.pkl")
-    if cache.exists():
-        return pickle.loads(cache.read_bytes())
-    states = list(stable_states(frames_from(path, fps), cfg))
-    cache.write_bytes(pickle.dumps(states))
-    return states
+def stable_frames(path: Path, cfg: Config, fps: float):
+    """Decoding and recognising a 3-minute video takes minutes, while rule and recognition
+    experiments only need its stable frames. On first use they are saved (colour-fixed, lossless)
+    to `<video>.stable/`; later runs read that folder. Delete it to re-extract."""
+    if path.is_dir():
+        yield from stable_states(frames_from(path, fps), cfg, every=path.name.endswith(".stable"))
+        return
+    out = path.with_name(path.name + ".stable")
+    if not out.exists():
+        tmp = out.with_name(out.name + ".tmp")
+        tmp.mkdir(exist_ok=True)
+        for n, (name, img, _, _) in enumerate(stable_states(frames_from(path, fps), cfg)):
+            cv2.imwrite(str(tmp / f"{n:04d}_{name.strip()}.png"), img, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+        tmp.rename(out)
+    yield from stable_states(frames_from(out, fps), cfg, every=True)
 
 
 def same_geometry(a: Grid, b: Grid) -> bool:
@@ -148,7 +155,8 @@ def same_geometry(a: Grid, b: Grid) -> bool:
 def replay(path: Path, cfg: Config, fps: float, depth: int) -> list[Step]:
     steps = []
     prev = None
-    for name, grid, s, goal_now in cached_states(path, cfg, fps):
+    for name, img, grid, s in stable_frames(path, cfg, fps):
+        goal_now = read_goal(img, cfg)
         if prev is not None:
             p_name, p_grid, p_s, goal = prev
             if same_geometry(p_grid, grid):

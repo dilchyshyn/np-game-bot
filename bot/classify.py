@@ -12,7 +12,7 @@ import numpy as np
 
 from .config import Config
 from .grid import Grid
-from .solver import BLOCK, CAGE, EMPTY, ICE, ITEM, OUT, SPECIAL, State
+from .solver import BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, OUT, PROP, ROCKET_H, ROCKET_V, SPECIAL, State
 
 PIECE_HUES = (((0, 5), (174, 179)), ((18, 29),), ((66, 77),), ((108, 119),), ((132, 149),))
 JELLY = ((6, 17),)
@@ -77,6 +77,32 @@ def classify_patch(cen: Feat, ring: Feat, light: bool = False) -> tuple[int | No
     return SPECIAL, 0, jelly, 0, False                        # ракета, пропелер тощо
 
 
+def special_kind(cell_hsv: np.ndarray) -> int:
+    """Type of a special piece from its whole-cell patch (thresholds measured on Android frames):
+    rocket = pale blue body with red cones on two opposite sides, bomb = red scanner gun with a
+    dark window and a green grip, ball = many hues and little red, propeller = red blades all round."""
+    hsv = cv2.resize(cell_hsv, (64, 64), interpolation=cv2.INTER_NEAREST)
+    h = hsv[:, :, 0]
+    sat = (hsv[:, :, 1] > 90) & (hsv[:, :, 2] > 80)
+    red = ((h <= 5) | (h >= 172)) & sat
+    blue_c = float(((h >= 100) & (h <= 125) & (hsv[:, :, 1] > 60))[20:44, 20:44].mean())
+    tb = float(red[4:20, 16:48].mean() + red[44:60, 16:48].mean())
+    lr = float(red[16:48, 4:20].mean() + red[16:48, 44:60].mean())
+    if blue_c > 0.3 and min(tb, lr) < 0.15 and max(tb, lr) > 0.3:
+        return ROCKET_V if tb > lr else ROCKET_H
+    green = float(((h >= 40) & (h <= 85) & sat).mean())
+    yellow = float(((h >= 18) & (h <= 32) & sat).mean())
+    dark = float((hsv[:, :, 2] < 70).mean())
+    r = float(red.mean())
+    if r > 0.12 and dark > 0.012 and green > 0.04:
+        return BOMB
+    if r > 0.22:
+        return PROP
+    if r < 0.12 and green > 0.04 and yellow > 0.06 and float(((h >= 100) & (h <= 125) & sat).mean()) > 0.03:
+        return BALL
+    return SPECIAL
+
+
 def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     R, C = grid.rows, grid.cols
@@ -94,4 +120,7 @@ def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
                 *cell_feats(hsv, cx, cy, grid.pitch, cfg), grid.light)
             if ib:
                 iceblocks.add((r, c))
+            if t[r][c] == SPECIAL:
+                b = int(grid.pitch / 2)
+                t[r][c] = special_kind(hsv[max(cy - b, 0):cy + b, max(cx - b, 0):cx + b])
     return State(t, ov, hp, jelly, iceblocks)

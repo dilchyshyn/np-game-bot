@@ -35,6 +35,9 @@ def screenshot(cfg: Config) -> np.ndarray:
 
 
 def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int]) -> None:
+    if p1 == p2:                                       # tap (activates a special piece)
+        _adb(cfg, "shell", "input", "tap", str(p1[0]), str(p1[1]))
+        return
     _adb(cfg, "shell", "input", "swipe",
          str(p1[0]), str(p1[1]), str(p2[0]), str(p2[1]), str(cfg.swipe_ms))
 

@@ -17,8 +17,10 @@ from bot.classify import classify_cells
 from bot.config import ROOT, load_config
 from bot.goal import describe, read_goal
 from bot.grid import Grid, detect_grid
-from bot.solver import BLOCK, CAGE, EMPTY, ICE, ITEM, SPECIAL, Move, State, best_move
+from bot.solver import (BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, PROP, ROCKET_H, ROCKET_V, Move, State,
+                        best_move, is_special)
 
+KIND = {ROCKET_H: "RH", ROCKET_V: "RV", PROP: "PR", BOMB: "BM", BALL: "CB"}
 BGR = [(60, 60, 255), (0, 220, 255), (60, 200, 60), (255, 120, 40), (220, 60, 220)]
 
 
@@ -36,8 +38,8 @@ def draw(img: np.ndarray, grid: Grid, s: State, move: Move | None) -> np.ndarray
                 color, label = (128, 128, 128), ""
             elif v == BLOCK:
                 color, label = (0, 0, 0), f"#{s.hp[r][c]}" + ("i" if (r, c) in s.iceblocks else "")
-            elif v == SPECIAL:
-                color, label = (255, 255, 255), "S"
+            elif is_special(v):
+                color, label = (255, 255, 255), KIND.get(v, "S?")
             elif v == ITEM:
                 color, label = (0, 0, 255), "N"
             else:
@@ -49,7 +51,10 @@ def draw(img: np.ndarray, grid: Grid, s: State, move: Move | None) -> np.ndarray
                 org = (x - half + 5, y + half - 7)
                 cv2.putText(out, label, org, cv2.FONT_HERSHEY_SIMPLEX, fs, (0, 0, 0), 5)
                 cv2.putText(out, label, org, cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), 2)
-    if move:
+    if move and move.a == move.b:                      # tap on a special
+        cv2.circle(out, grid.center(*move.a), int(grid.pitch * 0.42), (255, 255, 255), 14)
+        cv2.circle(out, grid.center(*move.a), int(grid.pitch * 0.42), (0, 0, 255), 7)
+    elif move:
         cv2.arrowedLine(out, grid.center(*move.a), grid.center(*move.b), (255, 255, 255), 14, tipLength=0.35)
         cv2.arrowedLine(out, grid.center(*move.a), grid.center(*move.b), (0, 0, 255), 7, tipLength=0.35)
     return out
