@@ -30,7 +30,7 @@ class Config:
     min_cells: int = 6            # менше вузлів — це не ігрове поле
 
     # --- ціль рівня: панель «Цілі» ---
-    goal_roi: tuple[float, float, float, float] = (0.04, 0.165, 0.29, 0.26)
+    goal_roi: tuple[float, float, float, float] = (0.04, 0.155, 0.29, 0.26)
 
     # --- пошук ходу ---
     depth: int = 3                # на скільки ходів уперед рахувати

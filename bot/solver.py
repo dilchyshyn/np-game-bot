@@ -77,9 +77,10 @@ class Goal:
     ice: bool = False
     jelly: bool = False
     blocks: bool = False
+    drop: bool = False            # bring the NP-logo item down to the bottom of the board
 
     def known(self) -> bool:
-        return bool(self.colors) or self.ice or self.jelly or self.blocks
+        return bool(self.colors) or self.ice or self.jelly or self.blocks or self.drop
 
 
 @dataclass
