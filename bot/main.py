@@ -28,12 +28,13 @@ def main() -> None:
     ap.add_argument("--target", default="", help="ціль рівня через кому: red,yellow,green,blue,purple,ice,jelly,blocks")
     ap.add_argument("--max-moves", type=int, default=0, help="зупинитися після N ходів (0 = без ліміту)")
     ap.add_argument("--depth", type=int, default=0, help="глибина перебору (за замовчуванням з конфігу)")
-    ap.add_argument("--timed-depth", type=int, default=1,
-                    help="глибина на рівнях на час (таймер іде завжди, тож думати треба швидко)")
+    ap.add_argument("--timed-depth", type=int, default=0,
+                    help="глибина на рівнях на час (0 = як --depth; пошук ≤0.5 с, скриншот довший)")
     args = ap.parse_args()
 
     cfg = load_config()
     depth = args.depth or cfg.depth
+    timed_depth = args.timed_depth or depth
     fixed_goal = parse_targets(args.target) if args.target else None
     debug = ROOT / "debug"
     debug.mkdir(exist_ok=True)
@@ -75,9 +76,8 @@ def main() -> None:
         timed = is_timed(frame)
         if timed != last_timed:
             last_timed = timed
-            print("Рівень на час — шукаю хід швидко (глибина %d)." % args.timed_depth if timed
-                  else "Рівень на ходи (глибина %d)." % depth)
-        move = best_move(state, goal, args.timed_depth if timed else depth, cfg.beam)
+            print("Рівень на час (глибина %d)." % timed_depth if timed else "Рівень на ходи (глибина %d)." % depth)
+        move = best_move(state, goal, timed_depth if timed else depth, cfg.beam)
         cv2.imwrite(str(debug / "latest.png"), draw(frame, grid, state, move))
         if move is None:
             print("Ходів немає — чекаю…")
