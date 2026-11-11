@@ -55,8 +55,9 @@ CAGE = 2
 LOCKING = CAGE
 # 2x2 squares count as a match
 SQUARES = True
-# a line of 4 creates a rocket that flies ALONG the line (False: across it)
-ROCKET_ALONG = True
+# a line of 4 creates a rocket that flies ALONG the line (False: across it). Replay of all recordings:
+# horizontal 4 -> vertical rocket 18×, horizontal 0×; vertical 4 -> horizontal rocket 10×, vertical 0×
+ROCKET_ALONG = False
 # a special activated on a jelly cell spreads jelly over everything it clears
 BLAST_JELLY = True
 # a blast on a caged piece removes only the cage (False: cage and piece, like a match)
