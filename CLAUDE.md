@@ -104,7 +104,7 @@ Special pieces — as told by the user (2026-11-11; same family as Royal Match),
 - bomb (barcode-scanner gun sprite): 3×3;
 - colour ball (rainbow disc with a star): removes one colour (assumed: colour it is swapped with);
 - combos: bomb+bomb ≈ 5×5; propeller+propeller = two propellers, each splitting as usual; ball+ball presumably clears the board. Other combos assumed as in Royal Match (rocket+rocket = row+column, rocket+bomb = 3 rows + 3 columns, propeller carries a rocket/bomb, ball+X turns a colour into X).
-- creation shapes **confirmed by replay** of all recordings: line 4 → rocket **across** the line (horizontal 4 → vertical rocket 18×, vertical 4 → horizontal 10×, never along), 2×2 → propeller (18× vs bomb 1×), L/T of 5 → bomb (5× vs propeller 2×), line 5 → ball (5×). Explained-move counts can't judge special effects: refills after a blast are unknown and cascade.
+- creation shapes **confirmed by replay** of all recordings: line 4 → rocket **across** the line (horizontal 4 → vertical rocket 18×, vertical 4 → horizontal 10×, never along), 2×2 → propeller (18× vs bomb 1×), L/T of 5 → bomb (5× vs propeller 2×), line 5 → ball (5×). Explained-move counts can't judge special effects (refills after a blast are unknown and cascade), so effects were checked as changed-cell rates: bomb 3×3 inside 0.83 vs 0.08 outside (17 uses); rocket column 0.61 / row 0.73 vs 0.15 outside (52 uses, mostly the whole line). Propeller/ball: not checkable this way.
 
 Known gaps: propeller targets and propeller/ball combos are only scored, not simulated cell by cell; special creation shapes and blast-vs-jelly/cage behaviour unverified; boosters unused; goal counters and remaining moves not read.
 
