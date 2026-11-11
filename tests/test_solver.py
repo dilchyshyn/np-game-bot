@@ -222,11 +222,11 @@ def test_portal_feeds_the_lower_island():
 def test_goal_units_beyond_the_badge_count_are_worthless():
     s = State([[R, R, Y, R, R],
                [G, B, R, P, Y]])
-    full = Goal(colors={R})
-    nearly = Goal(colors={R}, left={"red": 1})
+    full = Goal(colors={R, G})
+    nearly = Goal(colors={R, G}, left={"red": 1, "green": 5})       # green keeps the level unfinished
     m_full = best_move(s, full, depth=1)
     m_near = best_move(s, nearly, depth=1)
-    assert m_full.score > m_near.score
+    assert m_full.score > m_near.score and not m_near.wins
 
 
 def test_gloves_clear_row_cell_column_without_a_move():
@@ -241,7 +241,7 @@ def test_gloves_clear_row_cell_column_without_a_move():
     _, ev = apply_glove(s, "uppercut", (0, 3))
     assert ev.ice == 1 and ev.cleared == 3
     g = Goal(ice=True, left={"ice": 3})
-    glove, cell, ev = best_glove(s, g, {"hook": 1, "jab": 2, "uppercut": 0})
+    glove, cell, _, ev = best_glove(s, g, {"hook": 1, "jab": 2, "uppercut": 0})
     assert glove == "hook" and cell[0] == 1
     assert best_glove(s, g, {"hook": 0, "jab": 0, "uppercut": 0}) is None
 
@@ -251,3 +251,43 @@ def test_glove_spreads_jelly_only_from_a_jelly_cell():
     s = State([[R, Y, G, B]], jelly=[[True, False, False, False]])
     assert apply_glove(s, "hook", (0, 0))[1].jelly == 3
     assert apply_glove(s, "hook", (0, 2))[1].jelly == 0
+
+
+def test_last_move_takes_goal_units_over_making_a_special():
+    # (0,2)<->(1,2) makes five blue in a row (a ball, no goal units); (3,2)<->(2,2) clears 3 red
+    s = State([[B, B, Y, B, B],
+               [G, P, B, G, P],
+               [Y, G, R, P, G],
+               [R, R, P, Y, G]])
+    g = Goal(colors={R, Y}, left={"red": 1, "yellow": 9})            # yellow keeps the level unfinished
+    assert best_move(s, g, depth=1).events.created > 0               # normally the ball is worth more
+    last = best_move(s, g, depth=3, moves_left=1)
+    assert last.events.colors[R] == 3 and last.events.created == 0
+
+
+def test_winning_move_beats_everything_and_goal_shrinks_in_lookahead():
+    s = State([[R, R, Y, R, G],
+               [G, B, R, P, Y]])
+    g = Goal(colors={R}, left={"red": 3})
+    m = best_move(s, g, depth=3)
+    assert m.wins and m.events.colors[R] >= 3
+    assert not g.after(m.events).known() and g.left == {"red": 3}       # the original goal is untouched
+
+
+def test_blocks_goal_counts_destroyed_blockers_not_hits():
+    s = State([[R, R, Y, R],
+               [G, B, BLOCK, Y],
+               [Y, G, B, P]], hp=[[0, 0, 0, 0], [0, 0, 2, 0], [0, 0, 0, 0]])
+    after, ev = simulate(s, (0, 2), (0, 3))
+    assert ev.hits == 1 and ev.broken == 0 and after.hp[1][2] == 1
+
+
+def test_glove_plan_only_when_it_wins():
+    from bot.solver import glove_plan
+    s = State([[R, Y, G, B],
+               [P, R, Y, G],
+               [B, G, R, Y]], ov=[[0, 0, 0, 0], [ICE, ICE, 0, ICE], [0, 0, 0, 0]])
+    counts = {"hook": 1, "jab": 0, "uppercut": 0}
+    assert glove_plan(s, Goal(ice=True, left={"ice": 3}), counts) == [("hook", (1, 0))]
+    assert glove_plan(s, Goal(ice=True, left={"ice": 9}), counts) is None      # still lost: keep the glove
+    assert glove_plan(s, Goal(ice=True), counts) is None                        # count unknown: keep it

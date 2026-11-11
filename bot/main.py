@@ -22,7 +22,7 @@ from .digits import read_counter
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
 from .screen import classify_screen, is_timed
-from .solver import best_glove, best_move, goal_units
+from .solver import best_move, glove_plan, untyped_special_moves
 
 
 def main() -> None:
@@ -35,8 +35,14 @@ def main() -> None:
                     help="глибина на рівнях на час (0 = як --depth; пошук ≤0.5 с, скриншот довший)")
     ap.add_argument("--boosters", action="store_true",
                     help="дозволити рукавиці: їх мало і вони на акаунт, тож лише в кінці рівня, коли без них програш")
-    ap.add_argument("--boost-moves", type=int, default=2, help="рукавиці — коли лишилось стільки ходів чи менше")
+    ap.add_argument("--boost-moves", type=int, default=1,
+                    help="рукавиці — коли лишилось стільки ходів чи менше (вони не витрачають хід, тож 1 = перед останнім)")
+    ap.add_argument("--untyped-specials", action="store_true",
+                    help="дозволити ходи зі спецфішкою нерозпізнаного типу (за замовчуванням ні: це може бути хибне розпізнавання)")
     ap.add_argument("--boost-seconds", type=int, default=10, help="те саме для рівнів на час, у секундах")
+    ap.add_argument("--boost-max", type=int, default=1,
+                    help="скільки рукавиць щонайбільше витратити, щоб дотягнути рівень (план довший — не чіпати жодної)")
+    ap.add_argument("--no-log", action="store_true", help="не зберігати кадри й рішення в debug/run_<час>/")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -45,6 +51,17 @@ def main() -> None:
     fixed_goal = parse_targets(args.target) if args.target else None
     debug = ROOT / "debug"
     debug.mkdir(exist_ok=True)
+    # every decision is kept (frame + what the bot said) so a run can be analysed afterwards
+    run = None if args.no_log else debug / time.strftime("run_%Y%m%d_%H%M%S")
+    if run:
+        run.mkdir()
+    step = 0
+
+    def say(msg: str) -> None:
+        print(msg, flush=True)
+        if run:
+            with open(run / "log.txt", "a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%H:%M:%S')} [{step:04d}] {msg}\n")
 
     def state_of(img):
         g = detect_grid(img, cfg)
@@ -76,29 +93,37 @@ def main() -> None:
             time.sleep(1.5)
             continue
         state = classify_cells(frame, grid, cfg)
+        step += 1
+        if run:
+            cv2.imwrite(str(run / f"{step:04d}.png"), frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
         goal = fixed_goal or read_goal(frame, cfg)
         goal_s = describe(goal) + (f"  (лишилось: {', '.join(f'{k} {v}' for k, v in goal.left.items())})"
                                    if goal.left else "") + (f"  (виконано: {', '.join(sorted(goal.done))})"
                                                             if goal.done else "")
         if goal_s != last_goal:
             last_goal = goal_s
-            print(f"Ціль: {goal_s}")
+            say(f"Ціль: {goal_s}")
         timed = is_timed(frame)
         if timed != last_timed:
             last_timed = timed
-            print("Рівень на час (глибина %d)." % timed_depth if timed else "Рівень на ходи (глибина %d)." % depth)
-        move = best_move(state, goal, timed_depth if timed else depth, cfg.beam)
+            say("Рівень на час (глибина %d)." % timed_depth if timed else "Рівень на ходи (глибина %d)." % depth)
+        left = read_counter(frame, timed)
+        # a wrong swap costs a move: skip cells that are "some special" of unknown type (maybe a misread)
+        exclude = frozenset() if args.untyped_specials else untyped_special_moves(state)
+        move = best_move(state, goal, timed_depth if timed else depth, cfg.beam, exclude,
+                         moves_left=None if timed else left)
         cv2.imwrite(str(debug / "latest.png"), draw(frame, grid, state, move))
         if move is None:
-            print("Ходів немає — чекаю…")
+            say("Ходів немає — чекаю…")
             time.sleep(2)
             continue
         ev = move.events
-        left = read_counter(frame, timed)
-        if args.boosters and use_glove(args, frame, grid, state, goal, move, left, timed, state_of):
+        if args.boosters and use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say):
             continue
         left_s = "" if left is None else (f"  [лишилось {left} с]" if timed else f"  [лишилось ходів: {left}]")
-        print(f"Хід {moves_done + 1}: {move.a} → {move.b}  оцінка {move.score:.0f}{left_s} "
+        if move.wins:
+            left_s += "  [цей хід завершує рівень]"
+        say(f"Хід {moves_done + 1}: {move.a} → {move.b}  оцінка {move.score:.0f}{left_s} "
               f"(згорить {ev.cleared}, лід {ev.ice}, желе {ev.jelly}, удари по блоках {ev.hits})")
 
         if args.dry_run:
@@ -119,25 +144,25 @@ def main() -> None:
             return
 
 
-def use_glove(args, frame, grid, state, goal, move, left, timed, state_of) -> bool:
-    """End of a level the normal move can't finish: use the glove that gets the most goal units.
-    Gloves are per account and scarce, so only when few moves/seconds are left and the best move
-    falls short of what the goal still needs. Returns True if a glove was used (or suggested)."""
-    if left is None or not goal.left:
+def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say=print) -> bool:
+    """Before the last move of a level that the best move can't finish: use a glove, but only if the
+    simulator says the available gloves (plus that last move) do complete every goal. Gloves are per
+    account and scarce — never spent on a level that stays lost. Returns True if one was used
+    (or, in dry-run, suggested)."""
+    if left is None or move.wins:
         return False
     if left > (args.boost_seconds if timed else args.boost_moves):
         return False
-    need = sum(goal.left.values())
-    if goal_units(move.events, goal) >= need:
-        return False                                   # the normal move finishes the level
     counts = read_counts(frame)
-    pick = best_glove(state, goal, counts)
-    if pick is None:
+    plan = glove_plan(state, goal, counts)
+    if not plan:
         return False
-    glove, cell, ev = pick
-    print(f"Рукавиця: {NAMES[glove]} на {cell}  (ціль +{goal_units(ev, goal)} з {need}; "
-          f"лишилось рукавиць: {counts[glove]})")
-    cfg = load_config()
+    if len(plan) > args.boost_max:
+        say(f"Рівень можна дотягнути лише {len(plan)} рукавицями (дозволено {args.boost_max}) — не чіпаю жодної.")
+        return False
+    glove, cell = plan[0]
+    say(f"Рукавиця: {NAMES[glove]} на {cell}  (план до перемоги: {len(plan)} рукавиць; "
+          f"цього типу лишилось {counts[glove]})")
     if args.dry_run:
         while state_of(screenshot(cfg)) == state.key():
             time.sleep(0.3)
@@ -147,7 +172,9 @@ def use_glove(args, frame, grid, state, goal, move, left, timed, state_of) -> bo
     swipe(cfg, grid.center(*cell), grid.center(*cell))                      # tap the cell
     time.sleep(0.5)
     after = wait_stable(cfg, state_of)
-    if read_counts(after).get(glove) != counts[glove] - 1:
+    # the level may have just been won (no buttons on that screen): complain only if the game screen
+    # is still there and the plate shows the same number
+    if classify_screen(after) == "game" and read_counts(after).get(glove) == counts[glove]:
         raise SystemExit("Рукавицю не застосовано (лічильник не зменшився) — зупиняюсь. Глянь debug/latest.png.")
     return True
 

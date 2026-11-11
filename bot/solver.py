@@ -126,6 +126,33 @@ class Goal:
     def known(self) -> bool:
         return bool(self.colors) or self.ice or self.jelly or self.blocks or self.drop
 
+    def names(self) -> list[str]:
+        """Active goals by name (as in `left`)."""
+        return [COLORS[c] for c in sorted(self.colors)] + \
+            [n for n in ("ice", "jelly", "blocks", "drop") if getattr(self, n)]
+
+    def counted(self) -> bool:
+        """Every active goal has a known remaining count."""
+        names = self.names()
+        return bool(names) and all(n in self.left for n in names)
+
+    def after(self, ev: "Events") -> "Goal":
+        """The goal as it stands once `ev` happened: counts reduced, finished goals dropped."""
+        g = Goal(set(self.colors), self.ice, self.jelly, self.blocks, self.drop, dict(self.left), set(self.done))
+        got = ev.units()
+        for name in self.names():
+            if name not in g.left:
+                continue
+            g.left[name] -= got.get(name, 0)
+            if g.left[name] <= 0:
+                del g.left[name]
+                g.done.add(name)
+                if name in COLORS:
+                    g.colors.discard(COLORS.index(name))
+                else:
+                    setattr(g, name, False)
+        return g
+
 
 @dataclass
 class Events:
@@ -142,8 +169,16 @@ class Events:
     drop: int = 0                 # items collected at the bottom
     sink: int = 0                 # rows the items moved down
     cones: int = 0                # cones removed (also counted in hits)
+    broken: int = 0               # blockers destroyed (the `blocks` goal counts these, not hits)
 
-    def value(self, g: Goal) -> float:
+    def units(self) -> dict:
+        """What this move collects, by goal name (uncapped)."""
+        d = {COLORS[c]: n for c, n in enumerate(self.colors)}
+        d.update(ice=self.ice, jelly=self.jelly, blocks=self.broken, drop=self.drop)
+        return d
+
+    def value(self, g: Goal, final: bool = False) -> float:
+        """`final` — the last move of the level: specials created now can never be used."""
         any_goal = g.known()
         v = float(self.cleared)
         left = g.left
@@ -157,9 +192,12 @@ class Events:
         v += (100.0 if g.jelly or not any_goal else 0.0) * (cap("jelly", self.jelly) if g.jelly else self.jelly)
         # blockers are always worth hitting (they open the board); with an ice goal they may hide ice
         # (level 9: iced pieces appear where white tiles broke), so a hit is worth more than half an ice
-        v += (100.0 * cap("blocks", self.hits) if g.blocks else (60.0 if g.ice else 25.0) * self.hits)
+        if g.blocks:                                   # the counter drops per destroyed blocker
+            v += 100.0 * cap("blocks", self.broken) + 40.0 * (self.hits - self.broken - self.cones)
+        else:
+            v += (60.0 if g.ice else 25.0) * self.hits
         v += 15.0 * self.cage
-        v += self.created + V_ACTIVATE * self.activated
+        v += (0.0 if final else self.created) + V_ACTIVATE * self.activated
         v += (100.0 if any_goal else 30.0) * self.fly + self.bonus
         if g.drop:
             v += 300.0 * self.drop + 40.0 * self.sink
@@ -174,6 +212,7 @@ class Move:
     value: float = 0.0        # цінність самого ходу
     score: float = 0.0        # з урахуванням наступних ходів
     after: State | None = None
+    wins: bool = False        # completes every goal (only when all remaining counts are known)
 
 
 def _is_color(v) -> bool:
@@ -305,6 +344,7 @@ def _hit_blocks(s: State, cells: set[Cell], ev: Events) -> None:
         s.hp[r][c] -= 1
         if s.hp[r][c] <= 0:
             s.t[r][c] = EMPTY
+            ev.broken += 1
             if (r, c) in s.iceblocks:
                 s.iceblocks.discard((r, c))
                 ev.ice += 1
@@ -332,6 +372,7 @@ def _blast(s: State, cells, ev: Events, jelly: bool, chain: list) -> None:
             ev.hits += 1
             if s.hp[r][c] <= 0:
                 s.t[r][c] = EMPTY
+                ev.broken += 1
                 if (r, c) in s.iceblocks:
                     s.iceblocks.discard((r, c))
                     ev.ice += 1
@@ -516,7 +557,7 @@ def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
     return n, ev
 
 
-def find_moves(s: State, goal: Goal | None = None) -> list[Move]:
+def find_moves(s: State, goal: Goal | None = None, final: bool = False) -> list[Move]:
     goal = goal or Goal()
     moves = []
     for r in range(s.R):
@@ -527,22 +568,40 @@ def find_moves(s: State, goal: Goal | None = None) -> list[Move]:
                 res = simulate(s, (r, c), b)
                 if res:
                     m = Move((r, c), b, res[1], after=res[0])
-                    m.value = m.score = res[1].value(goal)
+                    m.value = m.score = res[1].value(goal, final)
                     moves.append(m)
     return moves
 
 
+V_WIN = 1000.0     # a move that completes every goal (all counts known) beats any set-up
+
+
 def best_move(s: State, goal: Goal | None = None, depth: int = 2, beam: int = 8,
-              exclude: set[tuple[Cell, Cell]] = frozenset()) -> Move | None:
-    """Найкращий хід з переглядом на `depth` ходів уперед (променевий пошук шириною `beam`)."""
+              exclude: set[tuple[Cell, Cell]] = frozenset(), moves_left: int | None = None) -> Move | None:
+    """Best move looking `depth` moves ahead (beam search of width `beam`).
+
+    `moves_left` (from the counter) bounds the look-ahead: plans beyond the last move are worthless,
+    and on the last move a freshly created special is worth nothing. Deeper levels see the goal as
+    it stands after the earlier moves (`Goal.after`), so units beyond the badge count are not
+    counted twice; a move that finishes the level gets `V_WIN` and is not searched further."""
     goal = goal or Goal()
-    moves = [m for m in find_moves(s, goal) if (m.a, m.b) not in exclude]
+    if moves_left is not None:
+        depth = max(1, min(depth, moves_left))
+    moves = [m for m in find_moves(s, goal, final=moves_left == 1) if (m.a, m.b) not in exclude]
     if not moves:
         return None
+    counted = goal.counted()
+    for m in moves:
+        m.wins = counted and not goal.after(m.events).known()
+        if m.wins:
+            m.value = m.score = m.value + V_WIN
     moves.sort(key=lambda m: m.value, reverse=True)
     if depth > 1:
         for m in moves[:beam]:
-            nxt = best_move(m.after, goal, depth - 1, beam)
+            if m.wins:
+                continue
+            nxt = best_move(m.after, goal.after(m.events), depth - 1, beam,
+                            moves_left=None if moves_left is None else moves_left - 1)
             if nxt:
                 m.score = m.value + FUTURE * nxt.score
     return max(moves, key=lambda m: m.score)
@@ -550,17 +609,20 @@ def best_move(s: State, goal: Goal | None = None, depth: int = 2, beam: int = 8,
 
 def goal_units(ev: Events, g: Goal) -> int:
     """Goal units this move achieves (capped by what is still needed)."""
-    left = g.left
+    got = ev.units()
+    return sum(min(got[n], g.left[n]) if n in g.left else got[n] for n in g.names())
 
-    def cap(name: str, n: int) -> int:
-        return min(n, left[name]) if name in left else n
 
-    n = sum(cap(COLORS[c], ev.colors[c]) for c in g.colors)
-    n += cap("ice", ev.ice) if g.ice else 0
-    n += cap("jelly", ev.jelly) if g.jelly else 0
-    n += cap("blocks", ev.hits) if g.blocks else 0
-    n += cap("drop", ev.drop) if g.drop else 0
-    return n
+def untyped_special_moves(s: State) -> set[tuple[Cell, Cell]]:
+    """Moves that touch a special of unrecognised type (`SPECIAL`). Such a cell may be a misread
+    ordinary object, and a wrong swap costs a move, so the live bot excludes them by default."""
+    out = set()
+    for r in range(s.R):
+        for c in range(s.C):
+            for b in ((r, c + 1), (r + 1, c), (r, c)):
+                if s.inside(*b) and SPECIAL in (s.t[r][c], s.t[b[0]][b[1]]):
+                    out.add(((r, c), b))
+    return out
 
 
 # glove boosters (see bot/boosters.py): hook = row, jab = one cell, uppercut = column
@@ -584,7 +646,7 @@ def apply_glove(s: State, glove: str, cell: Cell) -> tuple[State, Events]:
     return n, ev
 
 
-def best_glove(s: State, goal: Goal, counts: dict) -> tuple[str, Cell, Events] | None:
+def best_glove(s: State, goal: Goal, counts: dict) -> tuple[str, Cell, State, Events] | None:
     """Most goal units from one glove use, over the gloves with a positive count."""
     best = None
     for glove, fn in GLOVE_CELLS.items():
@@ -599,8 +661,32 @@ def best_glove(s: State, goal: Goal, counts: dict) -> tuple[str, Cell, Events] |
                 if key in seen and not any(s.jelly[x][y] for x, y in fn(s, r, c)):
                     continue                               # same line: only the jelly origin matters
                 seen.add(key)
-                _, ev = apply_glove(s, glove, (r, c))
+                after, ev = apply_glove(s, glove, (r, c))
                 score = (goal_units(ev, goal), ev.value(goal))
                 if best is None or score > best[0]:
-                    best = (score, glove, (r, c), ev)
-    return None if best is None or best[0][0] == 0 else (best[1], best[2], best[3])
+                    best = (score, glove, (r, c), after, ev)
+    return None if best is None or best[0][0] == 0 else best[1:]
+
+
+def glove_plan(s: State, goal: Goal, counts: dict) -> list[tuple[str, Cell]] | None:
+    """Gloves (greedy, best first) that, followed by the best single move, complete every goal — or
+    None if even all available gloves would not win. Gloves are scarce and per account: never spend
+    one on a level that stays lost. Refills are UNKNOWN in the simulation, so this errs on the side
+    of not using gloves."""
+    if not goal.counted():
+        return None
+    counts = dict(counts)
+    plan: list[tuple[str, Cell]] = []
+    while True:
+        m = best_move(s, goal, depth=1, moves_left=1)
+        if m is not None and m.wins:
+            return plan
+        pick = best_glove(s, goal, counts)
+        if pick is None:
+            return None
+        glove, cell, s, ev = pick
+        plan.append((glove, cell))
+        counts[glove] -= 1
+        goal = goal.after(ev)
+        if not goal.known():
+            return plan

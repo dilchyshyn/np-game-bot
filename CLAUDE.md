@@ -2,19 +2,14 @@
 
 Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova Poshta app). Reads an Android phone screen over ADB, recognises an arbitrarily shaped board, picks a move by simulation, swipes.
 
-## Status (2026-11-11, end of session 2)
+## Status (2026-11-11, session 3)
 
-- Phone connected: Xiaomi `2311DRK48G`, 1220×2712, Android 16. `bot.device.screenshot` = raw `screencap | gzip -1` on the phone, lossless, ~0.5 s per frame (PNG 0.82 s, raw 1.06 s: USB 2.0).
-- User recordings (not committed): `samples/20261111_151737/` (levels 22 cages + `drop` goal, 23 ice) and `samples/20261111_152225/` (level 24 ×3 attempts jelly, 25 jelly + cages, 26 pink blocks + jelly, lost); each has PNG frames and `video/*.mp4`. Gloves/boosters are used somewhere in these videos (user: "I showed what each glove does").
-- Done this session: Android recognition (grid by red outline, enclosed holes, ice, pink blocks, NP item, goal incl. `drop`), `bot/screen.py` (game/obscured/popup/menu), typed specials + effects + combos + tap moves in the solver, video colour fix, stop on unchanged board. 42 tests.
-- **In progress:** `tools.replay` extracts stable frames of each video into `<video>.stable/` (slow: ~1 frame/s per process, 4 in parallel; `*.stable.tmp` = unfinished — a rerun restarts that video from scratch, finished `*.stable/` dirs are reused). Baseline before typed specials: 128/191 human moves explained.
-- **Next (in order):**
-  1. Finish replay on all 7 videos; check switches `ROCKET_ALONG`, `BLAST_JELLY`, `BLAST_KEEPS_CAGED`, `SQUARES` by explained-move counts; numbers into commit messages.
-  2. Top-row cells under cages get refilled in reality, simulator leaves them empty — look at `gravity`.
-  3. (done) Glove boosters: the middle glove is selected (highlighted) in `samples/20261111_152225/0069…0071` and `0205…0207` (level 24); the user says all gloves are shown in the existing videos — no new recording needed. Find glove booster uses in the videos (counts under the board drop 4/5/2 → …), describe effects, model them, use only with `--boosters`.
-  4. Digits done: moves/timer (`bot/digits.py`), goal badges (`goal.read_badges` → `Goal.left`; value capped by it). A done goal keeps its icon with a **green tick** → `Goal.done`, removed from the goal.
-  5. `--dry-run` on the phone while the user plays.
-- Bot has still never swiped on the phone. Ask the user to enable Do Not Disturb and disable Telegram chat bubbles before any phone run (banners cover the goal/moves header).
+- Phone: Xiaomi `2311DRK48G`, 1220×2712, Android 16. `bot.device.screenshot` = raw `screencap | gzip -1` on the phone, lossless, ~0.5 s per frame (PNG 0.82 s, raw 1.06 s: USB 2.0); `wait_stable` prefetches the next frame while recognising the current one (~0.9 s for a still board).
+- Recordings (not committed), each with PNG frames and `video/*.mp4` (+ `*.stable/` extracted stable frames): `samples/20261111_151737/` and `samples/20261111_152225/` (first account, levels 22–26), `samples/20261111_201910/` (second account, levels 1–20 with tutorials).
+- Replay: 181/276 human moves explained on levels 1–20, 140/190 on the first account. Most of the rest are special activations, which can't be matched cell by cell (unknown refills cascade).
+- Done in session 3: cones, walls, portals, "+5 ⏱" pieces, white tile layers (1/2/3 hits), timed levels, moves/timer digits, goal badge counts and done ticks, glove boosters (counts, simulation, `--boosters`), rocket direction fix, confirmed creation shapes, look-ahead bounded by moves left, win bonus, run log (`debug/run_<ts>/`: every frame + decision). 69 tests.
+- **Bot has still never touched the phone screen.** Next: `--dry-run` while the user plays (ask for Do Not Disturb + no Telegram chat bubbles: banners cover the header), compare the log with what the user did, then `--max-moves 1` → 3 → 10 with explicit go-ahead.
+- Not modelled: dome dispenser (known next item), propeller targets, ball/propeller combos cell by cell, Monte Carlo refills.
 
 ### Recording a human session
 
@@ -47,7 +42,7 @@ Game attempts and per-level moves are limited. **Never run live swipes to test s
 ## Commands
 
 ```bash
-.venv/bin/python -m pytest -q                          # all tests (42)
+.venv/bin/python -m pytest -q                          # all tests (69)
 .venv/bin/python -m pyflakes bot tools tests           # lint
 .venv/bin/python -m tools.capture --all                # record frames while a human plays → samples/<timestamp>/
 .venv/bin/python -m tools.overlay samples/**/*.png     # recognition + chosen move drawn → debug/
@@ -66,8 +61,9 @@ Environment: Fedora/Wayland, Python 3.15 in `.venv` (deps: opencv-python-headles
 - `bot/grid.py` — lattice pitch/phase from saturated piece blobs (jelly hue 6–17 masked out — it glues blobs), then every lattice node in `board_roi` tested for "not background" (dark theme) or "inside the outline and not an enclosed hole" (light theme, `Grid.light`). Pitch differs per level; boards can be several islands — don't filter nodes by connectivity.
 - `bot/classify.py` — hue features: cell centre = content, cell rim = layers (ice, cage, jelly). Hue bands documented at top of file.
 - `bot/goal.py` — goal from icons in the «Цілі» panel by hue (no OCR): colours, `ice`, `jelly`, `drop` (NP-logo item must reach the bottom; solver cell type `ITEM`, collection rule is an assumption). The periwinkle counter badge is read (`Goal.left`); a done goal keeps its icon and gets a green tick badge (`Goal.done`).
-- `bot/solver.py` — `State` (`t` content, `ov` layers, `hp` blocker strength, `jelly`), `simulate`/`resolve`/`gravity`, beam search `best_move(depth=3, beam=8)` (≤0.5 s), scoring `Events.value(goal)`. Rule switches: `LOCKING`, `SQUARES`.
-- `bot/main.py` — loop; swipes only when `screen.classify_screen` says `game`; stops for good on a dialog (lost level) and when the board is unchanged after a swipe.
+- `bot/solver.py` — `State` (`t` content, `ov` layers, `hp` blocker strength, `jelly`), `simulate`/`resolve`/`gravity`, beam search `best_move(depth=3, beam=8, moves_left=…)` (whole decision ≈0.55 s on a recorded frame), scoring `Events.value(goal, final)`; deeper levels use `Goal.after(events)`; a move completing all counted goals gets `V_WIN`. Rule switches: `LOCKING`, `SQUARES`.
+- `bot/main.py` — loop; swipes only when `screen.classify_screen` says `game`; stops for good on a dialog (lost level) and when the board is unchanged after a swipe. Skips moves touching an untyped `SPECIAL` (possible misread; `--untyped-specials` allows them). Gloves only with `--boosters`, before the last move, and only if `solver.glove_plan` says ≤ `--boost-max` (1) gloves plus the last move win the level.
+- `bot/digits.py` (moves/timer), `bot/boosters.py` (glove buttons and counts).
 - `tools/replay.py` — finds the human move between stable states, compares simulated vs. real board on known cells, lists top mismatches.
 
 ## Simulator rules
@@ -106,7 +102,7 @@ Special pieces — as told by the user (2026-11-11; same family as Royal Match),
 - combos: bomb+bomb ≈ 5×5; propeller+propeller = two propellers, each splitting as usual; ball+ball presumably clears the board. Other combos assumed as in Royal Match (rocket+rocket = row+column, rocket+bomb = 3 rows + 3 columns, propeller carries a rocket/bomb, ball+X turns a colour into X).
 - creation shapes **confirmed by replay** of all recordings: line 4 → rocket **across** the line (horizontal 4 → vertical rocket 18×, vertical 4 → horizontal 10×, never along), 2×2 → propeller (18× vs bomb 1×), L/T of 5 → bomb (5× vs propeller 2×), line 5 → ball (5×). Explained-move counts can't judge special effects (refills after a blast are unknown and cascade), so effects were checked as changed-cell rates: bomb 3×3 inside 0.83 vs 0.08 outside (17 uses); rocket column 0.61 / row 0.73 vs 0.15 outside (52 uses, mostly the whole line). Propeller/ball: not checkable this way.
 
-Known gaps: propeller targets and propeller/ball combos are only scored, not simulated cell by cell; special creation shapes and blast-vs-jelly/cage behaviour unverified; boosters unused; goal counters and remaining moves not read.
+Known gaps: propeller targets and propeller/ball combos are only scored, not simulated cell by cell; blast-vs-cage behaviour (`BLAST_KEEPS_CAGED`) unverified; dome dispenser not modelled; refills are UNKNOWN (no Monte Carlo).
 
 How to test a rule hypothesis: add/flip a switch in `solver.py`, run `tools.replay` with both values (a small script that sets the module constant and calls `tools.replay.replay`), keep the one that explains more transitions; put the numbers in the commit message.
 
