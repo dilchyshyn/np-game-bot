@@ -173,14 +173,15 @@ def test_bomb_is_3x3_and_chains_into_a_rocket():
     assert ev.cleared == 8
 
 
-def test_two_bombs_clear_5x5_and_blast_spreads_jelly():
-    t = [[R, G, B, Y, P, R, G][(r + c) % 7:] + [R, G, B, Y, P, R, G][:(r + c) % 7] for r in range(7) for c in [0]]
-    t = [[(r * 2 + c * 3) % 5 for c in range(7)] for r in range(7)]
-    t[3][3], t[3][4] = BOMB, BOMB
-    jelly = [[False] * 7 for _ in range(7)]
-    jelly[3][4] = True
-    after, ev = simulate(State(t, jelly=jelly), (3, 3), (3, 4))
-    assert ev.cleared == 23 and ev.jelly == 24               # 5x5 around (3,4), one cell had jelly
+def test_two_bombs_clear_7x7_and_blast_spreads_jelly():
+    # bot recording 2026-11-12 (npgame_bot_20261112_013204, 8.75 s): bomb+bomb cleared 7x7 around the target
+    t = [[(r * 2 + c * 3) % 5 for c in range(10)] for r in range(9)]
+    t[4][4], t[4][5] = BOMB, BOMB
+    jelly = [[False] * 10 for _ in range(9)]
+    jelly[4][5] = True
+    after, ev = simulate(State(t, jelly=jelly), (4, 4), (4, 5))
+    assert ev.cleared == 47 and ev.jelly == 48               # 7x7 around (4,5), one cell had jelly
+    assert all(after.t[r][c] == t[r][c] for r in range(9) for c in (0, 1, 9))   # columns outside the blast
 
 
 def test_cone_swaps_like_a_piece_never_matches_and_breaks_on_one_hit():

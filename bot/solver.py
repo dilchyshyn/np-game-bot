@@ -494,8 +494,8 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
     elif PROP in kinds:                                # the propeller carries the other special
         _blast(s, [cell] + _cross(cell), ev, jelly, chain)
         _prop_fly(s, cell, 1, ev, jelly, chain, carry=k1 if k2 == PROP else k2)
-    elif k1 == BOMB and k2 == BOMB:
-        _blast(s, _area(cell, 2), ev, jelly, chain)
+    elif k1 == BOMB and k2 == BOMB:                    # 7x7 (bot recording 2026-11-12, user)
+        _blast(s, _area(cell, 3), ev, jelly, chain)
     elif BOMB in kinds:                                # rocket + bomb: three rows and three columns
         _blast(s, [(i, j) for i in range(s.R) for j in range(s.C) if abs(i - r) <= 1 or abs(j - c) <= 1],
                ev, jelly, chain)
