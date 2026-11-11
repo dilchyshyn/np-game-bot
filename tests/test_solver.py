@@ -198,3 +198,9 @@ def test_cone_swaps_like_a_piece_never_matches_and_breaks_on_one_hit():
                [G, B, R]])
     after, ev = simulate(s, (1, 2), (2, 2))
     assert ev.cones == 1
+
+
+def test_no_swap_across_a_wall():
+    s = State([[R, R, Y, R],
+               [G, B, P, Y]], walls={frozenset(((0, 2), (0, 3)))})
+    assert pairs(s) == set()

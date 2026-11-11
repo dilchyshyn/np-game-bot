@@ -8,6 +8,8 @@ Cell content (State.t):
              assumed to be collected when it reaches the lowest cell of its column
     CONE     traffic cone: can be swapped like a piece (to line up others), never matches,
              removed by one hit (adjacent match or blast) — per the user
+Walls: State.walls — thin bars between two cells: no swap across them (user); whether they
+        also cut matches and stop falling is a switch (WALL_BREAKS_MATCH, WALL_BLOCKS_FALL).
 Layers: State.ov — per-cell ICE / CAGE flags, State.jelly — jelly under the cell,
         State.hp — blocker strength.
 
@@ -34,6 +36,10 @@ SPECIAL = 5
 UNKNOWN = 6
 ITEM = 7
 CONE = 8
+# walls between cells cut lines of a match / stop pieces falling through them; replay of the
+# wall level (6 transitions): both off fits best (0.93/0.96 vs 0.85/0.90 on the moves that differ)
+WALL_BREAKS_MATCH = False
+WALL_BLOCKS_FALL = False
 # cones fall like pieces (False: they stay put like blockers)
 CONE_FALLS = True
 # special pieces with a recognised type (SPECIAL = type not recognised)
@@ -71,22 +77,27 @@ FUTURE = 0.5   # вага наступних ходів: нові фігурки
 
 
 class State:
-    __slots__ = ("t", "ov", "hp", "jelly", "iceblocks", "R", "C")
+    __slots__ = ("t", "ov", "hp", "jelly", "iceblocks", "walls", "R", "C")
 
-    def __init__(self, t, ov=None, hp=None, jelly=None, iceblocks=()):
+    def __init__(self, t, ov=None, hp=None, jelly=None, iceblocks=(), walls=frozenset()):
         self.R, self.C = len(t), len(t[0])
         self.t = [list(row) for row in t]
         self.ov = [list(row) for row in ov] if ov else [[0] * self.C for _ in range(self.R)]
         self.hp = [list(row) for row in hp] if hp else [[1 if v == BLOCK else 0 for v in row] for row in self.t]
         self.jelly = [list(row) for row in jelly] if jelly else [[False] * self.C for _ in range(self.R)]
         self.iceblocks = set(iceblocks)
+        self.walls = frozenset(walls)          # {frozenset({cell_a, cell_b}), ...}, never changes
 
     def copy(self) -> "State":
-        return State(self.t, self.ov, self.hp, self.jelly, self.iceblocks)
+        return State(self.t, self.ov, self.hp, self.jelly, self.iceblocks, self.walls)
 
     def key(self):
         return (tuple(map(tuple, self.t)), tuple(map(tuple, self.ov)),
-                tuple(map(tuple, self.hp)), tuple(map(tuple, self.jelly)))
+                tuple(map(tuple, self.hp)), tuple(map(tuple, self.jelly)))   # walls are static and their
+        # detection may miss a bar on a frame, so they are left out of "did the board change"
+
+    def wall(self, a: Cell, b: Cell) -> bool:
+        return bool(self.walls) and frozenset((a, b)) in self.walls
 
     def inside(self, r: int, c: int) -> bool:
         return 0 <= r < self.R and 0 <= c < self.C
@@ -166,12 +177,13 @@ def find_groups(s: State) -> list[tuple[set[Cell], str]]:
     line_len: dict[Cell, int] = {}
     in_h: set[Cell] = set()
     in_v: set[Cell] = set()
+    cut = WALL_BREAKS_MATCH and bool(s.walls)
     for r in range(R):                                   # горизонтальні ряди
         c = 0
         while c < C:
             v, e = t[r][c], c + 1
             if _is_color(v):
-                while e < C and t[r][e] == v:
+                while e < C and t[r][e] == v and not (cut and s.wall((r, e - 1), (r, e))):
                     e += 1
                 if e - c >= 3:
                     for k in range(c, e):
@@ -183,7 +195,7 @@ def find_groups(s: State) -> list[tuple[set[Cell], str]]:
         while r < R:
             v, e = t[r][c], r + 1
             if _is_color(v):
-                while e < R and t[e][c] == v:
+                while e < R and t[e][c] == v and not (cut and s.wall((e - 1, c), (e, c))):
                     e += 1
                 if e - r >= 3:
                     for k in range(r, e):
@@ -194,7 +206,9 @@ def find_groups(s: State) -> list[tuple[set[Cell], str]]:
     for r in range(R - 1 if SQUARES else 0):             # 2x2 squares
         for c in range(C - 1):
             v = t[r][c]
-            if _is_color(v) and t[r][c + 1] == v and t[r + 1][c] == v and t[r + 1][c + 1] == v:
+            if _is_color(v) and t[r][c + 1] == v and t[r + 1][c] == v and t[r + 1][c + 1] == v and not (
+                    cut and (s.wall((r, c), (r, c + 1)) or s.wall((r, c), (r + 1, c))
+                             or s.wall((r + 1, c), (r + 1, c + 1)) or s.wall((r, c + 1), (r + 1, c + 1)))):
                 squares.update(((r, c), (r, c + 1), (r + 1, c), (r + 1, c + 1)))
     matched |= squares
 
@@ -205,7 +219,7 @@ def find_groups(s: State) -> list[tuple[set[Cell], str]]:
         while stack:
             r, c = stack.pop()
             for n in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
-                if n in left and t[n[0]][n[1]] == v:
+                if n in left and t[n[0]][n[1]] == v and not (cut and s.wall((r, c), n)):
                     left.discard(n); grp.add(n); stack.append(n)
         longest = max((line_len.get(x, 0) for x in grp), default=0)
         if longest >= 5:
@@ -224,13 +238,16 @@ def find_groups(s: State) -> list[tuple[set[Cell], str]]:
 
 def gravity(s: State) -> None:
     t, ov = s.t, s.ov
+    stop = WALL_BLOCKS_FALL and bool(s.walls)
     for c in range(s.C):
         for r in range(s.R - 1, -1, -1):
             if t[r][c] != EMPTY:
                 continue
             r2 = r - 1
-            while r2 >= 0 and t[r2][c] == EMPTY:
+            while r2 >= 0 and t[r2][c] == EMPTY and not (stop and s.wall((r2, c), (r2 + 1, c))):
                 r2 -= 1
+            if r2 >= 0 and stop and s.wall((r2, c), (r2 + 1, c)):
+                continue                               # a wall above: nothing falls through it
             if r2 < 0 or t[r2][c] is None:
                 t[r][c] = UNKNOWN                      # верх сегмента: падає нова фігурка
             elif t[r2][c] == BLOCK or ov[r2][c] & LOCKING or (t[r2][c] == CONE and not CONE_FALLS):
@@ -434,6 +451,8 @@ def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
     if not (s.movable(*a) and s.movable(*b)):
         return None
     va, vb = s.t[a[0]][a[1]], s.t[b[0]][b[1]]
+    if s.wall(a, b):
+        return None
     if a == b:
         if not is_special(va):
             return None

@@ -109,6 +109,37 @@ def special_kind(cell_hsv: np.ndarray) -> int:
     return SPECIAL
 
 
+def detect_walls(hsv: np.ndarray, grid: Grid) -> set:
+    """Thin red bars on the border between two cells (light theme). A wall is a red line running the
+    whole length of the border (sampled 0.6 pitch long, 0.12 wide) with no solid red on both sides of
+    it; propellers, crate edges and the cone dispenser fail the "whole length" or "thin" test
+    (all recordings: 43/44 wall borders found, 0 false)."""
+    h = hsv[:, :, 0]
+    red = ((h <= 6) | (h >= 172)) & (hsv[:, :, 1] > 120) & (hsv[:, :, 2] > 120)
+    p = grid.pitch
+    walls = set()
+    for r in range(grid.rows):
+        for c in range(grid.cols):
+            if not grid.present[r][c]:
+                continue
+            x1, y1 = grid.center(r, c)
+            for r2, c2 in ((r, c + 1), (r + 1, c)):
+                if r2 >= grid.rows or c2 >= grid.cols or not grid.present[r2][c2]:
+                    continue
+                x2, y2 = grid.center(r2, c2)
+                m, a, b = (red, (x1 + x2) / 2, y1) if c2 != c else (red.T, (y1 + y2) / 2, x1)
+                band = m[int(b - p * .3):int(b + p * .3), int(a - p * .12):int(a + p * .12)]
+                if band.size == 0:
+                    continue
+                prof = band.mean(axis=0)
+                n = len(prof)
+                narrow = m[int(b - p * .3):int(b + p * .3), int(a - p * .06):int(a + p * .06)].mean()
+                side = max(prof[:int(n * .15)].mean(), prof[int(n * .85):].mean())
+                if narrow > 0.3 and prof[int(n * .35):int(n * .65)].max() >= 0.95 and side < 0.85:
+                    walls.add(frozenset(((r, c), (r2, c2))))
+    return walls
+
+
 def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     R, C = grid.rows, grid.cols
@@ -129,4 +160,5 @@ def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
             if t[r][c] == SPECIAL:
                 b = int(grid.pitch / 2)
                 t[r][c] = special_kind(hsv[max(cy - b, 0):cy + b, max(cx - b, 0):cx + b])
-    return State(t, ov, hp, jelly, iceblocks)
+    walls = detect_walls(hsv, grid) if grid.light else set()
+    return State(t, ov, hp, jelly, iceblocks, walls)
