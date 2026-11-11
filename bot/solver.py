@@ -62,7 +62,7 @@ ROCKET_ALONG = False
 BLAST_JELLY = True
 # a blast on a caged piece removes only the cage (False: cage and piece, like a match)
 BLAST_KEEPS_CAGED = True
-# cells a propeller clears next to itself before flying, and how many targets it then hits
+# a propeller clears its cross, then this many parts fly to the cells that help the goal most (user)
 PROP_TARGETS = 2
 
 # евристичні оцінки спецфігурок (в одиницях «100 = одна одиниця цілі»)
@@ -164,7 +164,7 @@ class Events:
     cleared: int = 0
     created: float = 0.0
     activated: int = 0
-    fly: int = 0                  # propeller hits on targets it picks itself (not simulated)
+    fly: int = 0                  # unused: propeller targets are simulated (`_prop_fly`)
     bonus: float = 0.0            # rough extra worth of combos that are not simulated cell by cell
     drop: int = 0                 # items collected at the bottom
     sink: int = 0                 # rows the items moved down
@@ -410,6 +410,49 @@ def _most_common_colour(s: State) -> int | None:
     return max(range(5), key=n.__getitem__) if any(n) else None
 
 
+# The goal of the move being simulated: propellers fly to the cells that help it most (user).
+# Set by find_moves / glove_options (single-threaded); Goal() = no goal known.
+_GOAL: Goal | None = None
+
+
+def _target_worth(s: State, r: int, c: int, jelly: bool, g: Goal) -> float:
+    """How much hitting one cell helps the goal (for a propeller choosing where to fly)."""
+    v = s.t[r][c]
+    if v is None or v == EMPTY:
+        return 0.0
+    w = 0.0
+    if g.jelly and jelly and BLAST_JELLY and not s.jelly[r][c] and v != BLOCK:
+        w += 100.0
+    if g.ice and (s.ov[r][c] & ICE or (r, c) in s.iceblocks):
+        w += 100.0
+    if v == BLOCK or v == CONE:
+        w += 100.0 if g.blocks and (v == CONE or s.hp[r][c] <= 1) else 40.0 if g.blocks or g.ice else 25.0
+    if _is_color(v) and v in g.colors:
+        w += 100.0
+    if s.ov[r][c] & CAGE:
+        w += 15.0
+    if is_special(v):
+        w += 50.0
+    return w or (1.0 if _is_color(v) else 0.0)
+
+
+def _prop_fly(s: State, origin: Cell, n: int, ev: Events, jelly: bool, chain: list,
+              carry: int | None = None) -> None:
+    """`n` propeller parts each fly to the most useful cell left and hit it (or set off `carry`
+    there — a rocket/bomb taken along in a combo)."""
+    g = _GOAL or Goal()
+    for _ in range(n):
+        best = max(((_target_worth(s, r, c, jelly, g), (r, c)) for r in range(s.R) for c in range(s.C)
+                    if (r, c) != origin), default=(0.0, None))
+        if best[1] is None or best[0] <= 0:
+            return
+        if carry is None:
+            _blast(s, [best[1]], ev, jelly, chain)
+        else:
+            _fire(s, best[1], carry, ev, chain)
+            return
+
+
 def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int | None = None) -> None:
     """One special going off at `cell` (already removed from the board)."""
     r, c = cell
@@ -422,7 +465,7 @@ def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int 
         _blast(s, _area(cell, 1), ev, jelly, chain)
     elif kind == PROP:
         _blast(s, [cell] + _cross(cell), ev, jelly, chain)
-        ev.fly += PROP_TARGETS
+        _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain)
     elif kind == BALL:
         colour = _most_common_colour(s) if colour is None else colour
         _blast(s, [(i, j) for i in range(s.R) for j in range(s.C) if s.t[i][j] == colour], ev, jelly, chain)
@@ -447,11 +490,10 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
         ev.bonus += 60.0 * n
     elif k1 == PROP and k2 == PROP:
         _blast(s, [cell] + _cross(cell), ev, jelly, chain)
-        ev.fly += 2 * PROP_TARGETS
-    elif PROP in kinds:
+        _prop_fly(s, cell, 2 * PROP_TARGETS, ev, jelly, chain)
+    elif PROP in kinds:                                # the propeller carries the other special
         _blast(s, [cell] + _cross(cell), ev, jelly, chain)
-        ev.fly += 1
-        ev.bonus += 250.0                              # a rocket/bomb delivered to a goal cell
+        _prop_fly(s, cell, 1, ev, jelly, chain, carry=k1 if k2 == PROP else k2)
     elif k1 == BOMB and k2 == BOMB:
         _blast(s, _area(cell, 2), ev, jelly, chain)
     elif BOMB in kinds:                                # rocket + bomb: three rows and three columns
@@ -558,7 +600,9 @@ def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
 
 
 def find_moves(s: State, goal: Goal | None = None, final: bool = False) -> list[Move]:
+    global _GOAL
     goal = goal or Goal()
+    _GOAL = goal
     moves = []
     for r in range(s.R):
         for c in range(s.C):
@@ -649,6 +693,8 @@ def apply_glove(s: State, glove: str, cell: Cell) -> tuple[State, Events]:
 def glove_options(s: State, goal: Goal, counts: dict) -> list[tuple[str, Cell, State, Events]]:
     """Every distinct glove use available (one per row for the hook, per column for the uppercut,
     unless jelly makes the tapped cell matter)."""
+    global _GOAL
+    _GOAL = goal
     out = []
     for glove, fn in GLOVE_CELLS.items():
         if not counts.get(glove):

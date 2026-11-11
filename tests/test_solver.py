@@ -308,3 +308,17 @@ def test_glove_sets_up_a_combo_that_wins():
     assert best_move(s, g, depth=1, moves_left=1).wins is False
     assert glove_plan(s, g, {"hook": 0, "jab": 1, "uppercut": 0}) == [("jab", (1, 1))]
     assert glove_plan(s, g, {"hook": 0, "jab": 0, "uppercut": 0}) is None
+
+
+def test_propeller_flies_to_the_last_cell_without_jelly():
+    from bot.solver import PROP
+    J = [[True] * 5 for _ in range(4)]
+    J[3][4] = False                                    # the one cell the goal still needs
+    s = State([[Y, PROP, G, B, P],
+               [G, P, B, Y, R],
+               [P, Y, R, G, B],
+               [B, G, Y, R, G]], jelly=J)
+    g = Goal(jelly=True, left={"jelly": 1})
+    m = best_move(s, g, depth=1, moves_left=1)
+    assert m.wins and (0, 1) in (m.a, m.b)            # the propeller goes off and flies to (3, 4)
+    assert m.after.jelly[3][4]
