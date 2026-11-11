@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import pickle
 import subprocess
 from collections import Counter
 from dataclasses import dataclass
@@ -28,6 +29,22 @@ from bot.grid import Grid, detect_grid
 from bot.solver import BLOCK, CAGE, EMPTY, ICE, ITEM, SPECIAL, UNKNOWN, Move, State, best_move, find_moves
 
 L = "RYGBP"
+
+# `adb shell screenrecord` on the user's phone (Xiaomi, 1220x2712) stores display-boosted colours:
+# more saturated than `screencap`, enough to push blue pieces into the ice hue band. This matrix
+# (BGR video -> BGR screencap, applied in linear light, gamma 2.2) was fitted on a video frame and
+# the screencap of the same board; piece hues then match within 1-2 units.
+PHONE_VIDEO_SIZE = (1220, 2712)
+PHONE_VIDEO_FIX = np.array([[0.9209, 0.0762, 0.0149],
+                            [-0.0013, 0.9807, 0.0318],
+                            [-0.0085, 0.1823, 0.8307]], np.float32)
+_DECODE = ((np.arange(256) / 255.0) ** 2.2).astype(np.float32)
+_ENCODE = (np.linspace(0, 1, 4096) ** (1 / 2.2) * 255).round().astype(np.uint8)
+
+
+def fix_phone_video(img: np.ndarray) -> np.ndarray:
+    lin = _DECODE[img] @ PHONE_VIDEO_FIX.T
+    return _ENCODE[np.clip(lin * 4095, 0, 4095).astype(np.uint16)]
 
 
 def frames_from(path: Path, fps: float):
@@ -47,7 +64,8 @@ def frames_from(path: Path, fps: float):
     size, i = w * h * 3, 0
     try:
         while (buf := proc.stdout.read(size)) and len(buf) == size:
-            yield f"{i / fps:6.1f}s", np.frombuffer(buf, np.uint8).reshape(h, w, 3).copy()
+            img = np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+            yield f"{i / fps:6.1f}s", fix_phone_video(img) if (w, h) == PHONE_VIDEO_SIZE else img.copy()
             i += 1
     finally:
         proc.kill()
@@ -94,7 +112,7 @@ class Step:
 
 
 def stable_states(frames, cfg: Config):
-    """Стабільні стани: однаковий розпізнаний стан на двох кадрах поспіль."""
+    """Stable states: the same recognised state on two consecutive frames → (name, grid, state, goal)."""
     prev_key = None
     last_emitted = None
     for name, img in frames:
@@ -106,8 +124,20 @@ def stable_states(frames, cfg: Config):
         key = (grid.rows, grid.cols, s.key())
         if key == prev_key and key != last_emitted:
             last_emitted = key
-            yield name, img, grid, s
+            yield name, grid, s, read_goal(img, cfg)
         prev_key = key
+
+
+def cached_states(path: Path, cfg: Config, fps: float) -> list:
+    """Recognition of a long video takes minutes; rule experiments only need the stable states.
+    They are cached next to the source as `<name>.states-<fps>.pkl` (delete after changing recognition)."""
+    src = path if path.is_file() else path / "frames"
+    cache = src.with_name(f"{src.name}.states-{fps:g}.pkl")
+    if cache.exists():
+        return pickle.loads(cache.read_bytes())
+    states = list(stable_states(frames_from(path, fps), cfg))
+    cache.write_bytes(pickle.dumps(states))
+    return states
 
 
 def same_geometry(a: Grid, b: Grid) -> bool:
@@ -118,23 +148,22 @@ def same_geometry(a: Grid, b: Grid) -> bool:
 def replay(path: Path, cfg: Config, fps: float, depth: int) -> list[Step]:
     steps = []
     prev = None
-    for name, img, grid, s in stable_states(frames_from(path, fps), cfg):
+    for name, grid, s, goal_now in cached_states(path, cfg, fps):
         if prev is not None:
-            p_name, p_img, p_grid, p_s = prev
+            p_name, p_grid, p_s, goal = prev
             if same_geometry(p_grid, grid):
-                real = classify_cells(img, p_grid, cfg)      # та сама геометрія, що й «до»
+                real = s
                 best = None
                 for m in find_moves(p_s):
                     ok, total, diffs = compare(m.after, real)
                     if total and (best is None or ok / total > best[1] / best[2]):
                         best = (m, ok, total, diffs)
-                goal = read_goal(p_img, cfg)
                 bot = best_move(p_s, goal, depth, cfg.beam)
                 if best:
                     steps.append(Step(name, *best, bot=bot, before=p_s, after=real))
                 else:
                     steps.append(Step(name, None, 0, 0, [], bot, p_s, real))
-        prev = (name, img, grid, s)
+        prev = (name, grid, s, goal_now)
     return steps
 
 

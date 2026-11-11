@@ -64,6 +64,16 @@ Inferred from videos, checked with `tools.replay`; recheck all on the user's rec
 - a match hits adjacent blockers by 1 (stone 1 hp, striped block/crate 2 hp, ice block 1 hp and counts as ice); a broken blocker leaves an empty cell that pieces fall into;
 - falling is vertical only, never through holes; refills from the top are `UNKNOWN` and match nothing.
 
+Special pieces — as told by the user (2026-11-11; same family as Royal Match), verify on the videos before relying on details:
+
+- activation: swipe with a neighbour **or tap** the piece;
+- rocket (blue cylinder with red cones): clears its row or column — direction = where the sprite points;
+- propeller (red three-blade): splits in two, each flies to wherever it helps most (goal cells), not random;
+- bomb (barcode-scanner gun sprite): 3×3;
+- colour ball (rainbow disc with a star): removes one colour (assumed: colour it is swapped with);
+- combos: bomb+bomb ≈ 5×5; propeller+propeller = two propellers, each splitting as usual; ball+ball presumably clears the board. Other combos assumed as in Royal Match (rocket+rocket = row+column, rocket+bomb = 3 rows + 3 columns, propeller carries a rocket/bomb, ball+X turns a colour into X).
+- creation shapes not confirmed by the user: assumed line 4 → rocket, 2×2 → propeller, L/T → bomb, line 5 → ball.
+
 Known gaps: special piece type not distinguished (activation scored by constant `V_ACTIVATE`) — the main source of unexplained replay transitions; boosters unused; goal counters and remaining moves not read.
 
 How to test a rule hypothesis: add/flip a switch in `solver.py`, run `tools.replay` with both values (a small script that sets the module constant and calls `tools.replay.replay`), keep the one that explains more transitions; put the numbers in the commit message.
