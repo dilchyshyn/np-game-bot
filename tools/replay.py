@@ -23,6 +23,7 @@ import numpy as np
 
 from bot.classify import classify_cells
 from bot.config import Config, load_config
+from bot.device import frame_diff
 from bot.goal import read_goal
 from bot.grid import Grid, detect_grid
 from bot.solver import (BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, PROP, ROCKET_H, ROCKET_V, SPECIAL, UNKNOWN, Move,
@@ -114,20 +115,33 @@ class Step:
 
 def stable_states(frames, cfg: Config, every: bool = False):
     """Stable states: the same recognised state on two consecutive frames → (name, img, grid, state).
-    `every` — the frames are already known to be stable (extracted earlier): take each one."""
-    prev_key = None
-    last_emitted = None
-    for name, img in frames:
+    `every` — the frames are already known to be stable (extracted earlier): take each one.
+
+    Recognition is slow, so a frame is recognised only when it barely differs from the previous
+    one (pixels in `board_roi`); mid-animation frames are skipped. The previous frame is then
+    recognised lazily, so two quiet frames are still enough for a stable state."""
+    def recognise(img):
         grid = detect_grid(img, cfg)
         if grid is None:
-            prev_key = None
-            continue
+            return None
         s = classify_cells(img, grid, cfg)
-        key = (grid.rows, grid.cols, s.key())
-        if (every or key == prev_key) and key != last_emitted:
-            last_emitted = key
-            yield name, img, grid, s
-        prev_key = key
+        return (grid.rows, grid.cols, s.key()), grid, s
+
+    pending = object()
+    prev_img, prev = None, None
+    last_emitted = None
+    for name, img in frames:
+        quiet = every or (prev_img is not None and frame_diff(prev_img, img, cfg.board_roi) < cfg.stable_diff)
+        if not quiet:
+            prev_img, prev = img, pending
+            continue
+        if prev is pending:
+            prev = recognise(prev_img)
+        cur = recognise(img)
+        if cur is not None and (every or (prev is not None and cur[0] == prev[0])) and cur[0] != last_emitted:
+            last_emitted = cur[0]
+            yield name, img, cur[1], cur[2]
+        prev_img, prev = img, cur
 
 
 def stable_frames(path: Path, cfg: Config, fps: float):
