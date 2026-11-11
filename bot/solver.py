@@ -4,6 +4,8 @@ Cell content (State.t):
     None     outside the board (hole)          EMPTY    empty board cell
     BLOCK    blocker (stone, ice block)        0..4     coloured piece
     SPECIAL  special piece (rocket etc.)       UNKNOWN  refill from above (colour unknown)
+    ITEM     NP-logo item of the `drop` goal: moves and falls like a piece, never matches;
+             assumed to be collected when it reaches the lowest cell of its column
 Layers: State.ov — per-cell ICE / CAGE flags, State.jelly — jelly under the cell,
         State.hp — blocker strength.
 
@@ -28,6 +30,7 @@ EMPTY = -2
 BLOCK = -1
 SPECIAL = 5
 UNKNOWN = 6
+ITEM = 7
 COLORS = ("red", "yellow", "green", "blue", "purple")
 
 ICE = 1
@@ -93,6 +96,8 @@ class Events:
     cleared: int = 0
     created: float = 0.0
     activated: int = 0
+    drop: int = 0                 # items collected at the bottom
+    sink: int = 0                 # rows the items moved down
 
     def value(self, g: Goal) -> float:
         any_goal = g.known()
@@ -103,6 +108,8 @@ class Events:
         v += (100.0 if g.blocks else 25.0) * self.hits      # блокери варто бити завжди: відкривають поле
         v += 15.0 * self.cage
         v += self.created + V_ACTIVATE * self.activated
+        if g.drop:
+            v += 300.0 * self.drop + 40.0 * self.sink
         return v
 
 
@@ -252,6 +259,24 @@ def resolve(s: State, ev: Events, origin: tuple[Cell, Cell] | None = None) -> No
         gravity(s)
 
 
+def _items(s: State) -> list[Cell]:
+    return [(r, c) for r in range(s.R) for c in range(s.C) if s.t[r][c] == ITEM]
+
+
+def _collect_items(s: State, ev: Events, depth_before: int) -> None:
+    """Removes items that reached the lowest cell of their column; records drop progress."""
+    while True:
+        done = [(r, c) for r, c in _items(s) if not any(s.t[r2][c] is not None for r2 in range(r + 1, s.R))]
+        if not done:
+            break
+        for r, c in done:
+            s.t[r][c] = EMPTY
+            ev.drop += 1
+            depth_before -= r
+        resolve(s, ev)
+    ev.sink = max(0, sum(r for r, _ in _items(s)) - depth_before)
+
+
 def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
     """Результат свайпу a<->b або None, якщо хід неможливий."""
     if not (s.movable(*a) and s.movable(*b)):
@@ -260,6 +285,7 @@ def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
     if UNKNOWN in (va, vb) or (va == vb and va != SPECIAL):
         return None
     n, ev = s.copy(), Events()
+    depth = sum(r for r, _ in _items(s))
     n.t[a[0]][a[1]], n.t[b[0]][b[1]] = vb, va
     if SPECIAL in (va, vb):
         # ефект спецфігурки залежить від її типу, якого ми ще не розрізняємо:
@@ -269,10 +295,12 @@ def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
                 n.t[cell[0]][cell[1]] = EMPTY
                 ev.activated += 1
         resolve(n, ev, (a, b))
+        _collect_items(n, ev, depth)
         return n, ev
     if not any(a in grp or b in grp for grp, _ in find_groups(n)):
         return None
     resolve(n, ev, (a, b))
+    _collect_items(n, ev, depth)
     return n, ev
 
 

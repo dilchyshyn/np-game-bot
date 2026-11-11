@@ -25,7 +25,7 @@ from bot.classify import classify_cells
 from bot.config import Config, load_config
 from bot.goal import read_goal
 from bot.grid import Grid, detect_grid
-from bot.solver import BLOCK, CAGE, EMPTY, ICE, SPECIAL, UNKNOWN, Move, State, best_move, find_moves
+from bot.solver import BLOCK, CAGE, EMPTY, ICE, ITEM, SPECIAL, UNKNOWN, Move, State, best_move, find_moves
 
 L = "RYGBP"
 
@@ -56,7 +56,7 @@ def frames_from(path: Path, fps: float):
 def cell_code(s: State, r: int, c: int) -> str:
     v = s.t[r][c]
     ch = ("." if v is None else "_" if v == EMPTY else "#" if v == BLOCK else "S" if v == SPECIAL
-          else "?" if v == UNKNOWN else L[v])
+          else "?" if v == UNKNOWN else "N" if v == ITEM else L[v])
     ch += "i" if s.ov[r][c] & ICE else "c" if s.ov[r][c] & CAGE else ""
     return ch + ("~" if s.jelly[r][c] else "")
 

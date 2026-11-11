@@ -17,7 +17,7 @@ from bot.classify import classify_cells
 from bot.config import ROOT, load_config
 from bot.goal import describe, read_goal
 from bot.grid import Grid, detect_grid
-from bot.solver import BLOCK, CAGE, EMPTY, ICE, SPECIAL, Move, State, best_move
+from bot.solver import BLOCK, CAGE, EMPTY, ICE, ITEM, SPECIAL, Move, State, best_move
 
 BGR = [(60, 60, 255), (0, 220, 255), (60, 200, 60), (255, 120, 40), (220, 60, 220)]
 
@@ -38,6 +38,8 @@ def draw(img: np.ndarray, grid: Grid, s: State, move: Move | None) -> np.ndarray
                 color, label = (0, 0, 0), f"#{s.hp[r][c]}" + ("i" if (r, c) in s.iceblocks else "")
             elif v == SPECIAL:
                 color, label = (255, 255, 255), "S"
+            elif v == ITEM:
+                color, label = (0, 0, 255), "N"
             else:
                 color, label = BGR[v], ""
             label += "I" * bool(s.ov[r][c] & ICE) + "C" * bool(s.ov[r][c] & CAGE) + "J" * s.jelly[r][c]

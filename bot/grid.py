@@ -80,6 +80,49 @@ def _inside_outline(bgr: np.ndarray, bg: np.ndarray) -> np.ndarray:
     return (~(np.isin(labels, outer) & (bglike > 0))).astype(np.uint8)
 
 
+def _drop_holes(occ: dict, bgr: np.ndarray, hsv: np.ndarray, bg: np.ndarray,
+                ox: float, oy: float, pitch: float) -> None:
+    """Light theme: a hole fully enclosed by the outline (or by outline + cages) looks exactly like
+    an empty board cell. A blank node stays on the board only if it is linked to a non-blank node
+    through cell borders that carry no outline; a border hidden under a cage or ice proves nothing."""
+    h, w = hsv.shape[:2]
+    a = int(pitch * 0.22)
+
+    def blank(r, c):
+        cx, cy = int(ox + c * pitch), int(oy + r * pitch)
+        p = bgr[max(cy - a, 0):cy + a, max(cx - a, 0):cx + a].astype(np.int16)
+        # 3x tolerance: faint glows (hints, level-start effects) still count as blank
+        return p.size > 0 and (np.abs(p - bg.astype(np.int16)).max(axis=2) < 3 * BG_TOL).mean() > 0.85
+
+    def open_border(n1, n2):
+        mx = ox + (n1[1] + n2[1]) / 2 * pitch
+        my = oy + (n1[0] + n2[0]) / 2 * pitch
+        along, across = int(pitch * 0.2), max(int(pitch * 0.06), 4)
+        dx, dy = (across, along) if n1[0] == n2[0] else (along, across)
+        p = hsv[max(int(my) - dy, 0):int(my) + dy, max(int(mx) - dx, 0):int(mx) + dx].reshape(-1, 3)
+        if not len(p):
+            return False
+        sat = p[p[:, 1] > 100]
+        red = ((sat[:, 0] <= 6) | (sat[:, 0] >= 172)).sum() / len(p)
+        # cage bars (hue 36-53) and ice (hue 90-107) lie over the border and can hide the outline
+        cover = (((sat[:, 0] >= 36) & (sat[:, 0] <= 53)) | ((sat[:, 0] >= 90) & (sat[:, 0] <= 107))).sum() / len(p)
+        return red < 0.08 and cover < 0.15
+
+    blanks = {n for n in occ if blank(*n)}
+    keep = set()
+    todo = [n for n in occ if n not in blanks]
+    seen = set(todo)
+    while todo:
+        r, c = todo.pop()
+        for n in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            if n in blanks and n not in seen and open_border((r, c), n):
+                seen.add(n)
+                keep.add(n)
+                todo.append(n)
+    for n in blanks - keep:
+        del occ[n]
+
+
 def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
     """Повертає Grid або None, якщо на кадрі немає ігрового поля."""
     x0, y0, x1, y1 = _roi(img, cfg.board_roi)
@@ -124,6 +167,8 @@ def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
             patch = notbg[cy - half:cy + half, cx - half:cx + half]
             if patch.size and patch.mean() > 0.5:
                 occ[(r, c)] = True
+    if light:
+        _drop_holes(occ, bgr, hsv, bg, ox, oy, pitch)
     if len(occ) < cfg.min_cells:
         return None
     rs = [r for r, _ in occ]; cs = [c for _, c in occ]

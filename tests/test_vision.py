@@ -8,7 +8,7 @@ from bot.classify import classify_cells
 from bot.config import Config
 from bot.goal import read_goal
 from bot.grid import detect_grid
-from bot.solver import BLOCK, CAGE, EMPTY, ICE, SPECIAL, best_move
+from bot.solver import BLOCK, CAGE, EMPTY, ICE, ITEM, SPECIAL, best_move
 
 DATA = Path(__file__).parent / "data"
 L = "RYGBP"
@@ -31,7 +31,8 @@ def text(s):
         row = []
         for c in range(s.C):
             v = s.t[r][c]
-            ch = ("." if v is None else "_" if v == EMPTY else "#" if v == BLOCK else "S" if v == SPECIAL else L[v])
+            ch = ("." if v is None else "_" if v == EMPTY else "#" if v == BLOCK else "S" if v == SPECIAL
+                  else "N" if v == ITEM else L[v])
             ch += "i" if s.ov[r][c] & ICE else "c" if s.ov[r][c] & CAGE else ""
             ch += "~" if s.jelly[r][c] else ""
             row.append(ch)
@@ -105,3 +106,61 @@ def test_dimmed_tutorial_screen_is_not_a_board():
 def test_cell_center_maps_to_screen_pixels():
     img, cfg, grid, s = load("level9.png")
     assert abs(grid.center(0, 1)[0] - 177) <= 3 and abs(grid.center(0, 1)[1] - 688) <= 3
+
+
+# --- Android build (1220x2712, light background, board inside a red outline) ---
+
+def cells(grid):
+    return sum(map(sum, grid.present))
+
+
+def test_android_level22_drop_goal_and_item():
+    img, cfg, grid, s = load("a_level22.png")
+    assert (grid.rows, grid.cols, cells(grid)) == (9, 7, 63)
+    rows = text(s)
+    assert rows[0] == "Y Y B Rc R Y B"
+    assert rows[3] == "G B N R G B Y"
+    assert rows[5] == "R G S R R B G"
+    assert rows[8] == "Bc Bc Y Rc B Gc Rc"
+    goal = read_goal(img, cfg)
+    assert goal.drop and not goal.colors and not goal.ice and not goal.jelly
+
+
+def test_android_level23_ice_and_enclosed_hole():
+    img, cfg, grid, s = load("a_level23.png")
+    assert (grid.rows, grid.cols, cells(grid)) == (9, 9, 72)
+    assert text(s) == [
+        ". Gi Bi Ri R G P G .",
+        "G B G P B B Yi Pi Pi",
+        "Y P G R P B P R G",
+        "G G Y Y . R Yi Yi Ri",
+        "Pi Gi Pi . . . Bi Yi Gi",
+        "Bi Y R B . Pi Gi Ri Bi",
+        "Pi Bi P G Y B Pi Yi Bi",
+        "Yi Yi B B P Pi Yi Ri Ri",
+        ". Pi Pi Bi S Pi Gi Bi .",
+    ]
+    goal = read_goal(img, cfg)
+    assert goal.ice and not goal.colors and not goal.jelly and not goal.drop
+
+
+def test_android_level24_shaped_board_with_notches():
+    img, cfg, grid, s = load("a_level24.png")
+    assert (grid.rows, grid.cols, cells(grid)) == (9, 11, 76)
+    rows = text(s)
+    assert rows[0] == ". . G~ B~ G~ Y~ P~ G~ R~ . ."
+    assert rows[2] == "Yc Pc R Y R R B Pc Pc Y Bc"
+    assert rows[3] == ". G G . P Y Y . G G ."          # notches closed by cages are holes
+    assert rows[5] == "P G Y Yc P P S G Y P G"
+    assert read_goal(img, cfg).jelly
+
+
+def test_android_level26_pink_blocks():
+    img, cfg, grid, s = load("a_level26.png")
+    assert (grid.rows, grid.cols, cells(grid)) == (9, 8, 72)
+    rows = text(s)
+    assert rows[0] == "G G # # # R B G"
+    assert rows[3] == "B R R # # B Y R"
+    assert rows[7] == "G S R Y~ G~ B Y Y"
+    assert sum(v == BLOCK for row in s.t for v in row) == 8
+    assert read_goal(img, cfg).jelly
