@@ -38,3 +38,11 @@ def test_wait_stable_waits_for_pixels_to_settle(monkeypatch):
     monkeypatch.setattr(device, "screenshot", lambda cfg: next(it))
     out = device.wait_stable(Config())
     assert out is seq[3]
+
+
+def test_decode_raw_screencap():
+    rgba = np.zeros((3, 2, 4), np.uint8)
+    rgba[..., 0], rgba[..., 2], rgba[..., 3] = 200, 10, 255          # red-ish, opaque
+    for header in (np.array([2, 3, 1], "<u4"), np.array([2, 3, 1, 1], "<u4")):   # old / new Android
+        img = device.decode_raw(header.tobytes() + rgba.tobytes())
+        assert img.shape == (3, 2, 3) and tuple(img[0, 0]) == (10, 0, 200)   # BGR

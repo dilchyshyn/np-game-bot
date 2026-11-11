@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+import zlib
 
 import cv2
 import numpy as np
@@ -26,12 +27,27 @@ def _adb(cfg: Config, *args: str, timeout: float = 15.0) -> bytes:
 
 
 def screenshot(cfg: Config) -> np.ndarray:
-    """Поточний кадр екрана у форматі BGR."""
-    png = _adb(cfg, "exec-out", "screencap", "-p")
-    img = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
-    if img is None:
-        raise DeviceError("не вдалося декодувати знімок екрана (пристрій заблоковано?)")
+    """Current screen frame, BGR.
+
+    Raw RGBA from `screencap`, gzip -1 on the phone: lossless and ~0.5 s per frame instead of
+    ~0.8 s for `screencap -p` (PNG encoding on the phone is slow; raw 13 MB over USB 2.0 is slower)."""
+    raw = _adb(cfg, "exec-out", "screencap | gzip -1")
+    try:
+        img = decode_raw(zlib.decompress(raw, 31))
+    except (zlib.error, ValueError) as e:
+        raise DeviceError(f"не вдалося декодувати знімок екрана (пристрій заблоковано?): {e}") from e
     return img
+
+
+def decode_raw(data: bytes) -> np.ndarray:
+    """`screencap` raw output → BGR. Header: width, height, format (1 = RGBA_8888) and, on newer
+    Android, a colour-space word; its size is whatever precedes width*height*4 pixel bytes."""
+    w, h, fmt = np.frombuffer(data[:12], "<u4")
+    head = len(data) - int(w) * int(h) * 4
+    if fmt != 1 or head not in (12, 16):
+        raise ValueError(f"unexpected screencap header: {w}x{h} format {fmt}, header {head} B")
+    rgba = np.frombuffer(data, np.uint8, offset=head).reshape(int(h), int(w), 4)
+    return cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR)
 
 
 def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int]) -> None:
