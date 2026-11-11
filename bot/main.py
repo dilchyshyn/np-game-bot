@@ -18,6 +18,7 @@ from .config import ROOT, load_config
 from .device import screenshot, swipe, wait_stable
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
+from .screen import classify_screen
 from .solver import best_move
 
 
@@ -42,8 +43,23 @@ def main() -> None:
     moves_done = 0
     last_key, rejected = None, set()     # ходи, які гра не прийняла на поточному полі
     last_goal = None
+    last_screen = None
     while True:
         frame = wait_stable(cfg, state_of)
+        screen = classify_screen(frame)
+        if screen != "game":
+            # never swipe on anything but a clean level screen; a dialog during a live run means
+            # the level is over (lost) or needs a human decision, so the bot stops for good
+            if screen == "popup" and not args.dry_run:
+                raise SystemExit("Діалог поверх гри (рівень програно?) — зупиняюсь, нову спробу не починаю.")
+            if screen != last_screen:
+                print({"obscured": "Щось перекриває шапку гри (сповіщення/бульбашка чату) — чекаю…",
+                       "popup": "Діалог поверх гри — чекаю…",
+                       "menu": "Головне меню — чекаю, поки відкриєш рівень…"}.get(screen, "Не екран рівня — чекаю…"))
+            last_screen = screen
+            time.sleep(1.5)
+            continue
+        last_screen = screen
         grid = detect_grid(frame, cfg)
         if grid is None:
             print("Поле не знайдено (меню/підказка/анімація) — чекаю…")
