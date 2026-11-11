@@ -50,7 +50,7 @@ Environment: Fedora/Wayland, Python 3.15 in `.venv` (deps: opencv-python-headles
 - `bot/classify.py` — hue features: cell centre = content, cell rim = layers (ice, cage, jelly). Hue bands documented at top of file.
 - `bot/goal.py` — goal from icons in the «Цілі» panel by hue (no OCR): colours, `ice`, `jelly`, `drop` (NP-logo item must reach the bottom; solver cell type `ITEM`, collection rule is an assumption). The periwinkle counter badge is masked out; a green check replaces the icon when a goal is done.
 - `bot/solver.py` — `State` (`t` content, `ov` layers, `hp` blocker strength, `jelly`), `simulate`/`resolve`/`gravity`, beam search `best_move(depth=3, beam=8)` (≤0.5 s), scoring `Events.value(goal)`. Rule switches: `LOCKING`, `SQUARES`.
-- `bot/main.py` — loop; if the state is unchanged after a swipe the move goes into `rejected`; stops after 5 rejections.
+- `bot/main.py` — loop; swipes only when `screen.classify_screen` says `game`; stops for good on a dialog (lost level) and when the board is unchanged after a swipe.
 - `tools/replay.py` — finds the human move between stable states, compares simulated vs. real board on known cells, lists top mismatches.
 
 ## Simulator rules
@@ -63,6 +63,10 @@ Inferred from videos, checked with `tools.replay`; recheck all on the user's rec
 - jelly **spreads**: if any cell of a match has jelly, the whole match gets jelly (goal = cover N cells);
 - a match hits adjacent blockers by 1 (stone 1 hp, striped block/crate 2 hp, ice block 1 hp and counts as ice); a broken blocker leaves an empty cell that pieces fall into;
 - falling is vertical only, never through holes; refills from the top are `UNKNOWN` and match nothing.
+
+Costs (user, 2026-11-11): **every swipe spends a move, even one that matches nothing**; tapping a special spends a move too. So a wrong swipe is never free — the bot must only make moves the simulator is sure are valid.
+
+Glove boosters (three buttons under the board, limited counts, e.g. 4/5/2): the user demonstrated each one in the recordings; effects not analysed yet. Use only with `--boosters`.
 
 Special pieces — as told by the user (2026-11-11; same family as Royal Match), verify on the videos before relying on details:
 

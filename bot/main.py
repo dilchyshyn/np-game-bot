@@ -41,7 +41,6 @@ def main() -> None:
         return classify_cells(img, g, cfg).key() if g else None
 
     moves_done = 0
-    last_key, rejected = None, set()     # ходи, які гра не прийняла на поточному полі
     last_goal = None
     last_screen = None
     while True:
@@ -70,10 +69,7 @@ def main() -> None:
         if describe(goal) != last_goal:
             last_goal = describe(goal)
             print(f"Ціль: {last_goal}")
-        if state.key() != last_key:
-            last_key, rejected = state.key(), set()
-
-        move = best_move(state, goal, depth, cfg.beam, exclude=rejected)
+        move = best_move(state, goal, depth, cfg.beam)
         cv2.imwrite(str(debug / "latest.png"), draw(frame, grid, state, move))
         if move is None:
             print("Ходів немає — чекаю…")
@@ -91,13 +87,10 @@ def main() -> None:
             swipe(cfg, grid.center(*move.a), grid.center(*move.b))
             time.sleep(0.5)
             if state_of(wait_stable(cfg, state_of)) == state.key():
-                # поле не змінилося: гра відхилила свайп (хід не витрачено) — більше його не пробуємо
-                rejected.add((move.a, move.b))
-                print("  гра не прийняла цей хід — пробую наступний")
-                if len(rejected) >= 5:
-                    raise SystemExit("5 відхилених ходів поспіль — розпізнавання хибне, зупиняюсь. "
-                                     "Глянь debug/latest.png.")
-                continue
+                # The game spends a move even on a swap that matches nothing (user, 2026-11-11),
+                # so an unchanged board means recognition or the simulator is wrong: stop at once.
+                raise SystemExit("Поле не змінилося після ходу — хід витрачено даремно, отже розпізнавання "
+                                 "або симулятор помиляються. Зупиняюсь. Глянь debug/latest.png.")
             moves_done += 1
         if args.max_moves and moves_done >= args.max_moves:
             print("Досягнуто ліміту ходів.")
