@@ -576,6 +576,8 @@ def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
             return None
     elif UNKNOWN in (va, vb) or (va == vb and not is_special(va)):
         return None
+    elif ITEM in (va, vb) and (is_special(va) or is_special(vb)):
+        return None     # user (2026-11-12): a special can't be swapped with the NP item
     n, ev = s.copy(), Events()
     depth = sum(r for r, _ in _items(s))
     n.t[a[0]][a[1]], n.t[b[0]][b[1]] = vb, va

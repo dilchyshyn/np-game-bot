@@ -322,3 +322,12 @@ def test_propeller_flies_to_the_last_cell_without_jelly():
     m = best_move(s, g, depth=1, moves_left=1)
     assert m.wins and (0, 1) in (m.a, m.b)            # the propeller goes off and flies to (3, 4)
     assert m.after.jelly[3][4]
+
+
+def test_special_cannot_swap_with_item():
+    # user (2026-11-12): the bot asked to swap a propeller with the NP item; the game refuses it
+    from bot.solver import ITEM, PROP
+    s = State([[0, 1, 2], [ITEM, PROP, 1], [2, 0, 1]])
+    assert simulate(s, (1, 0), (1, 1)) is None
+    assert simulate(s, (1, 1), (1, 0)) is None
+    assert simulate(s, (1, 1), (1, 1)) is not None          # tapping the propeller still works
