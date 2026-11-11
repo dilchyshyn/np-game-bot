@@ -27,7 +27,7 @@ from bot.device import frame_diff
 from bot.goal import read_goal
 from bot.grid import Grid, detect_grid
 from bot.screen import classify_screen
-from bot.solver import (BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, PROP, ROCKET_H, ROCKET_V, SPECIAL, UNKNOWN, Move,
+from bot.solver import (BALL, BLOCK, BOMB, CAGE, CONE, EMPTY, ICE, ITEM, PROP, ROCKET_H, ROCKET_V, SPECIAL, UNKNOWN, Move,
                         State, best_move, find_moves, is_special)
 
 L = "RYGBP"
@@ -77,7 +77,7 @@ def frames_from(path: Path, fps: float):
 def cell_code(s: State, r: int, c: int) -> str:
     v = s.t[r][c]
     ch = ("." if v is None else "_" if v == EMPTY else "#" if v == BLOCK else "?" if v == UNKNOWN
-          else "N" if v == ITEM else SPECIAL_CODE[v] if is_special(v) else L[v])
+          else "N" if v == ITEM else "A" if v == CONE else SPECIAL_CODE[v] if is_special(v) else L[v])
     ch += "i" if s.ov[r][c] & ICE else "c" if s.ov[r][c] & CAGE else ""
     return ch + ("~" if s.jelly[r][c] else "")
 

@@ -17,7 +17,7 @@ from bot.classify import classify_cells
 from bot.config import ROOT, load_config
 from bot.goal import describe, read_goal
 from bot.grid import Grid, detect_grid
-from bot.solver import (BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, PROP, ROCKET_H, ROCKET_V, Move, State,
+from bot.solver import (BALL, BLOCK, BOMB, CAGE, CONE, EMPTY, ICE, ITEM, PROP, ROCKET_H, ROCKET_V, Move, State,
                         best_move, is_special)
 
 KIND = {ROCKET_H: "RH", ROCKET_V: "RV", PROP: "PR", BOMB: "BM", BALL: "CB"}
@@ -42,6 +42,8 @@ def draw(img: np.ndarray, grid: Grid, s: State, move: Move | None) -> np.ndarray
                 color, label = (255, 255, 255), KIND.get(v, "S?")
             elif v == ITEM:
                 color, label = (0, 0, 255), "N"
+            elif v == CONE:
+                color, label = (0, 128, 255), "A"
             else:
                 color, label = BGR[v], ""
             label += "I" * bool(s.ov[r][c] & ICE) + "C" * bool(s.ov[r][c] & CAGE) + "J" * s.jelly[r][c]

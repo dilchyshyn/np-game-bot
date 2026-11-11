@@ -12,7 +12,7 @@ import numpy as np
 
 from .config import Config
 from .grid import Grid
-from .solver import BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, OUT, PROP, ROCKET_H, ROCKET_V, SPECIAL, State
+from .solver import BALL, BLOCK, BOMB, CAGE, CONE, EMPTY, ICE, ITEM, OUT, PROP, ROCKET_H, ROCKET_V, SPECIAL, State
 
 PIECE_HUES = (((0, 5), (174, 179)), ((18, 29),), ((66, 77),), ((108, 119),), ((132, 149),))
 JELLY = ((6, 17),)
@@ -80,7 +80,8 @@ def classify_patch(cen: Feat, ring: Feat, light: bool = False) -> tuple[int | No
 def special_kind(cell_hsv: np.ndarray) -> int:
     """Type of a special piece from its whole-cell patch (thresholds measured on Android frames):
     rocket = pale blue body with red cones on two opposite sides, bomb = red scanner gun with a
-    dark window and a green grip, ball = many hues and little red, propeller = red blades all round."""
+    dark window and a green grip, ball = many hues and little red, propeller = red blades all round
+    with a blue hub; a traffic cone (an obstacle, not a special) also lands here."""
     hsv = cv2.resize(cell_hsv, (64, 64), interpolation=cv2.INTER_NEAREST)
     h = hsv[:, :, 0]
     sat = (hsv[:, :, 1] > 90) & (hsv[:, :, 2] > 80)
@@ -97,6 +98,11 @@ def special_kind(cell_hsv: np.ndarray) -> int:
     if r > 0.12 and dark > 0.012 and green > 0.04:
         return BOMB
     if r > 0.22:
+        # a cone is red too, but has white stripes down the middle and no blue hub
+        hub_blue = float(((h >= 90) & (h <= 125) & (hsv[:, :, 1] > 60) & (hsv[:, :, 2] > 80))[22:42, 22:42].mean())
+        mid_white = float(((hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 200))[16:48, 26:38].mean())
+        if hub_blue < 0.05:
+            return CONE if mid_white > 0.25 else SPECIAL
         return PROP
     if r < 0.12 and green > 0.04 and yellow > 0.06 and float(((h >= 100) & (h <= 125) & sat).mean()) > 0.03:
         return BALL

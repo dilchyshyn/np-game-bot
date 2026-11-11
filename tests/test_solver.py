@@ -1,4 +1,4 @@
-from bot.solver import (BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ROCKET_H, ROCKET_V, SPECIAL, UNKNOWN, Goal, State,
+from bot.solver import (BALL, BLOCK, BOMB, CAGE, CONE, EMPTY, ICE, ROCKET_H, ROCKET_V, SPECIAL, UNKNOWN, Goal, State,
                         best_move, find_moves, gravity, simulate)
 
 N = None  # поза полем
@@ -181,3 +181,20 @@ def test_two_bombs_clear_5x5_and_blast_spreads_jelly():
     jelly[3][4] = True
     after, ev = simulate(State(t, jelly=jelly), (3, 3), (3, 4))
     assert ev.cleared == 23 and ev.jelly == 24               # 5x5 around (3,4), one cell had jelly
+
+
+def test_cone_swaps_like_a_piece_never_matches_and_breaks_on_one_hit():
+    A = CONE
+    s = State([[R, R, A, R],
+               [G, B, P, Y],
+               [A, A, Y, A]])
+    # the cone can be swapped away to complete the red line; three cones in a row are no match
+    assert pairs(s) == {((0, 2), (0, 3))}
+    after, ev = simulate(s, (0, 2), (0, 3))
+    assert ev.colors[R] == 3 and ev.cones == 1     # the cone lands next to the match and breaks
+    # a match next to a cone removes it
+    s = State([[A, Y, P],
+               [R, R, B],
+               [G, B, R]])
+    after, ev = simulate(s, (1, 2), (2, 2))
+    assert ev.cones == 1

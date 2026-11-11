@@ -6,6 +6,8 @@ Cell content (State.t):
     SPECIAL  special piece (rocket etc.)       UNKNOWN  refill from above (colour unknown)
     ITEM     NP-logo item of the `drop` goal: moves and falls like a piece, never matches;
              assumed to be collected when it reaches the lowest cell of its column
+    CONE     traffic cone: can be swapped like a piece (to line up others), never matches,
+             removed by one hit (adjacent match or blast) — per the user
 Layers: State.ov — per-cell ICE / CAGE flags, State.jelly — jelly under the cell,
         State.hp — blocker strength.
 
@@ -31,6 +33,9 @@ BLOCK = -1
 SPECIAL = 5
 UNKNOWN = 6
 ITEM = 7
+CONE = 8
+# cones fall like pieces (False: they stay put like blockers)
+CONE_FALLS = True
 # special pieces with a recognised type (SPECIAL = type not recognised)
 ROCKET_H, ROCKET_V, PROP, BOMB, BALL = 10, 11, 12, 13, 14
 ROCKETS = (ROCKET_H, ROCKET_V)
@@ -119,6 +124,7 @@ class Events:
     bonus: float = 0.0            # rough extra worth of combos that are not simulated cell by cell
     drop: int = 0                 # items collected at the bottom
     sink: int = 0                 # rows the items moved down
+    cones: int = 0                # cones removed (also counted in hits)
 
     def value(self, g: Goal) -> float:
         any_goal = g.known()
@@ -227,7 +233,7 @@ def gravity(s: State) -> None:
                 r2 -= 1
             if r2 < 0 or t[r2][c] is None:
                 t[r][c] = UNKNOWN                      # верх сегмента: падає нова фігурка
-            elif t[r2][c] == BLOCK or ov[r2][c] & LOCKING:
+            elif t[r2][c] == BLOCK or ov[r2][c] & LOCKING or (t[r2][c] == CONE and not CONE_FALLS):
                 continue                               # під блокером лишається порожньо
             else:
                 t[r][c], t[r2][c] = t[r2][c], EMPTY
@@ -237,11 +243,15 @@ def _hit_blocks(s: State, cells: set[Cell], ev: Events) -> None:
     hit = set()
     for r, c in cells:
         for n in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
-            if s.inside(*n) and s.t[n[0]][n[1]] == BLOCK:
+            if s.inside(*n) and s.t[n[0]][n[1]] in (BLOCK, CONE):
                 hit.add(n)
     for r, c in hit:
-        s.hp[r][c] -= 1
         ev.hits += 1
+        if s.t[r][c] == CONE:
+            s.t[r][c] = EMPTY
+            ev.cones += 1
+            continue
+        s.hp[r][c] -= 1
         if s.hp[r][c] <= 0:
             s.t[r][c] = EMPTY
             if (r, c) in s.iceblocks:
@@ -261,6 +271,11 @@ def _blast(s: State, cells, ev: Events, jelly: bool, chain: list) -> None:
         if s.ov[r][c] & ICE:
             s.ov[r][c] &= ~ICE
             ev.ice += 1
+        if v == CONE:
+            s.t[r][c] = EMPTY
+            ev.hits += 1
+            ev.cones += 1
+            continue
         if v == BLOCK:
             s.hp[r][c] -= 1
             ev.hits += 1
