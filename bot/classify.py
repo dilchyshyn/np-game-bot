@@ -190,6 +190,18 @@ def bonus_colour(hsv: np.ndarray, cx: int, cy: int, pitch: float, cfg: Config) -
     return best if fr[best] > 0.5 else None
 
 
+def tile_hp(hsv: np.ndarray, cx: int, cy: int, pitch: float) -> int:
+    """White bubble tile (light theme): 1 hit, +1 for yellow-black tape, +1 for a steel grating on top
+    (user, level 9). Recordings: tape yellow 0.2-0.3 / steel 0; tape+grating yellow 0.1 / steel 0.2;
+    plain and pink tiles 0 / 0."""
+    p = pitch
+    full = hsv[int(cy - .42 * p):int(cy + .42 * p), int(cx - .42 * p):int(cx + .42 * p)]
+    h, s, v = full[..., 0], full[..., 1], full[..., 2]
+    tape = ((h >= 15) & (h <= 32) & (s > 120) & (v > 120)).mean() > 0.05
+    steel = ((h >= 95) & (h <= 125) & (s >= 25) & (s <= 110) & (v >= 90) & (v <= 220)).mean() > 0.1
+    return 1 + int(tape) + int(steel)
+
+
 def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     R, C = grid.rows, grid.cols
@@ -213,6 +225,8 @@ def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
                 ov[r][c] &= ~ICE                  # the portal's blue glow looks like an ice rim
             if ib:
                 iceblocks.add((r, c))
+            elif t[r][c] == BLOCK and grid.light:
+                hp[r][c] = tile_hp(hsv, cx, cy, grid.pitch)
             if t[r][c] == SPECIAL:
                 b = int(grid.pitch / 2)
                 t[r][c] = special_kind(hsv[max(cy - b, 0):cy + b, max(cx - b, 0):cx + b])

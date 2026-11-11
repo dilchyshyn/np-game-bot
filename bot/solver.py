@@ -147,7 +147,9 @@ class Events:
         v += 100.0 * sum(self.colors[c] for c in g.colors)
         v += (100.0 if g.ice or not any_goal else 15.0) * self.ice
         v += (100.0 if g.jelly or not any_goal else 0.0) * self.jelly
-        v += (100.0 if g.blocks else 25.0) * self.hits      # блокери варто бити завжди: відкривають поле
+        # blockers are always worth hitting (they open the board); with an ice goal they may hide ice
+        # (level 9: iced pieces appear where white tiles broke), so a hit is worth more than half an ice
+        v += (100.0 if g.blocks else 60.0 if g.ice else 25.0) * self.hits
         v += 15.0 * self.cage
         v += self.created + V_ACTIVATE * self.activated
         v += (100.0 if any_goal else 30.0) * self.fly + self.bonus

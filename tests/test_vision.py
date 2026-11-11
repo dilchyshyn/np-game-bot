@@ -183,3 +183,11 @@ def test_portals_link_bottom_of_upper_island_to_top_of_lower():
     s = load("a_portals.png")[3]
     assert s.portals == {(5, 0): (6, 5), (5, 1): (6, 6), (5, 2): (6, 7), (5, 3): (6, 8)}
     assert not load("a_walls.png")[3].portals
+
+
+def test_white_tile_layers_add_hits():
+    # level 9: plain tile 1, yellow tape 2, tape + steel grating 3 (user)
+    s = load("a_tiles.png")[3]
+    assert [s.hp[3][0], s.hp[3][8], s.hp[7][4]] == [3, 3, 3]
+    assert [s.hp[8][c] for c in range(1, 8)] == [2] * 7
+    assert s.hp[4][0] == 1 and s.t[4][0] == BLOCK
