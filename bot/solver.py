@@ -10,6 +10,8 @@ Cell content (State.t):
              removed by one hit (adjacent match or blast) — per the user
 Walls: State.walls — thin bars between two cells: no swap across them (user); whether they
         also cut matches and stop falling is a switch (WALL_BREAKS_MATCH, WALL_BLOCKS_FALL).
+Portals: State.portals — exit (bottom cell of a column) -> entry (top cell of another column):
+        pieces leaving the exit drop into the entry (two-island levels with red arrow bars).
 Layers: State.ov — per-cell ICE / CAGE flags, State.jelly — jelly under the cell,
         State.hp — blocker strength.
 
@@ -77,9 +79,9 @@ FUTURE = 0.5   # вага наступних ходів: нові фігурки
 
 
 class State:
-    __slots__ = ("t", "ov", "hp", "jelly", "iceblocks", "walls", "R", "C")
+    __slots__ = ("t", "ov", "hp", "jelly", "iceblocks", "walls", "portals", "R", "C")
 
-    def __init__(self, t, ov=None, hp=None, jelly=None, iceblocks=(), walls=frozenset()):
+    def __init__(self, t, ov=None, hp=None, jelly=None, iceblocks=(), walls=frozenset(), portals=None):
         self.R, self.C = len(t), len(t[0])
         self.t = [list(row) for row in t]
         self.ov = [list(row) for row in ov] if ov else [[0] * self.C for _ in range(self.R)]
@@ -87,9 +89,10 @@ class State:
         self.jelly = [list(row) for row in jelly] if jelly else [[False] * self.C for _ in range(self.R)]
         self.iceblocks = set(iceblocks)
         self.walls = frozenset(walls)          # {frozenset({cell_a, cell_b}), ...}, never changes
+        self.portals = portals or {}           # exit cell (bottom of a column) -> entry cell, never changes
 
     def copy(self) -> "State":
-        return State(self.t, self.ov, self.hp, self.jelly, self.iceblocks, self.walls)
+        return State(self.t, self.ov, self.hp, self.jelly, self.iceblocks, self.walls, self.portals)
 
     def key(self):
         return (tuple(map(tuple, self.t)), tuple(map(tuple, self.ov)),
@@ -236,24 +239,44 @@ def find_groups(s: State) -> list[tuple[set[Cell], str]]:
     return groups
 
 
+def _falls(s: State, r: int, c: int) -> bool:
+    v = s.t[r][c]
+    return v is not None and v != EMPTY and v != BLOCK and not s.ov[r][c] & LOCKING \
+        and not (v == CONE and not CONE_FALLS)
+
+
 def gravity(s: State) -> None:
-    t, ov = s.t, s.ov
+    """Pieces fall straight down. The top cell of a segment is refilled with UNKNOWN, unless it is
+    a portal entry: then it takes the piece from the portal exit (bottom of another column), which
+    in turn is refilled from above. Repeats until nothing moves (portals link columns)."""
+    t = s.t
     stop = WALL_BLOCKS_FALL and bool(s.walls)
-    for c in range(s.C):
-        for r in range(s.R - 1, -1, -1):
-            if t[r][c] != EMPTY:
-                continue
-            r2 = r - 1
-            while r2 >= 0 and t[r2][c] == EMPTY and not (stop and s.wall((r2, c), (r2 + 1, c))):
-                r2 -= 1
-            if r2 >= 0 and stop and s.wall((r2, c), (r2 + 1, c)):
-                continue                               # a wall above: nothing falls through it
-            if r2 < 0 or t[r2][c] is None:
-                t[r][c] = UNKNOWN                      # верх сегмента: падає нова фігурка
-            elif t[r2][c] == BLOCK or ov[r2][c] & LOCKING or (t[r2][c] == CONE and not CONE_FALLS):
-                continue                               # під блокером лишається порожньо
-            else:
-                t[r][c], t[r2][c] = t[r2][c], EMPTY
+    feeds = {e: x for x, e in s.portals.items()}          # entry cell -> exit cell
+    moved = True
+    while moved:
+        moved = False
+        for c in range(s.C):
+            for r in range(s.R - 1, -1, -1):
+                if t[r][c] != EMPTY:
+                    continue
+                r2 = r - 1
+                while r2 >= 0 and t[r2][c] == EMPTY and not (stop and s.wall((r2, c), (r2 + 1, c))):
+                    r2 -= 1
+                if r2 >= 0 and stop and s.wall((r2, c), (r2 + 1, c)):
+                    continue                               # a wall above: nothing falls through it
+                if r2 >= 0 and t[r2][c] is not None:
+                    if _falls(s, r2, c):
+                        t[r][c], t[r2][c] = t[r2][c], EMPTY
+                        moved = True
+                    continue                               # under a blocker the cell stays empty
+                src = feeds.get((r2 + 1, c))               # top of the segment
+                if src is None:
+                    t[r][c] = UNKNOWN                      # a new piece drops in from above
+                    moved = True
+                elif _falls(s, *src):
+                    t[r][c], t[src[0]][src[1]] = t[src[0]][src[1]], EMPTY
+                    moved = True
+                # else: the exit is empty or stuck; it may be refilled in this pass and feed us next
 
 
 def _hit_blocks(s: State, cells: set[Cell], ev: Events) -> None:
@@ -435,7 +458,8 @@ def _items(s: State) -> list[Cell]:
 def _collect_items(s: State, ev: Events, depth_before: int) -> None:
     """Removes items that reached the lowest cell of their column; records drop progress."""
     while True:
-        done = [(r, c) for r, c in _items(s) if not any(s.t[r2][c] is not None for r2 in range(r + 1, s.R))]
+        done = [(r, c) for r, c in _items(s) if (r, c) not in s.portals
+                and not any(s.t[r2][c] is not None for r2 in range(r + 1, s.R))]
         if not done:
             break
         for r, c in done:

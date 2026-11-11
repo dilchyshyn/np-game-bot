@@ -204,3 +204,16 @@ def test_no_swap_across_a_wall():
     s = State([[R, R, Y, R],
                [G, B, P, Y]], walls={frozenset(((0, 2), (0, 3)))})
     assert pairs(s) == set()
+
+
+def test_portal_feeds_the_lower_island():
+    # upper island = column 0 (rows 0-1), lower island = column 1 (rows 2-4); portal (1,0) -> (2,1)
+    s = State([[Y, N],
+               [P, N],
+               [N, R],
+               [N, R],
+               [N, G]], portals={(1, 0): (2, 1)})
+    s.t[4][1] = EMPTY
+    gravity(s)
+    assert [s.t[r][1] for r in (2, 3, 4)] == [P, R, R]       # P came through the portal
+    assert [s.t[r][0] for r in (0, 1)] == [UNKNOWN, Y]      # the upper island refills from the top

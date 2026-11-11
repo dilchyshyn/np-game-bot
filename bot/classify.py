@@ -140,6 +140,38 @@ def detect_walls(hsv: np.ndarray, grid: Grid) -> set:
     return walls
 
 
+def detect_portals(hsv: np.ndarray, grid: Grid) -> dict:
+    """Portal bars: a thick red bar with a white arrow 0.58-0.76 pitch below the bottom cell of a
+    column (exit) or above the top cell of a column (entry). The plain board outline is a one-pixel
+    line at ~0.5 pitch, so it never fills that band (all recordings: 40/40 exits and entries on the
+    portal level, 0 elsewhere). Exits and entries are paired left to right."""
+    h = hsv[:, :, 0]
+    red = ((h <= 6) | (h >= 172)) & (hsv[:, :, 1] > 120) & (hsv[:, :, 2] > 100)
+    white = (hsv[:, :, 1] < 40) & (hsv[:, :, 2] > 220)
+    p = grid.pitch
+    ends = {True: [], False: []}
+    for r in range(grid.rows):
+        for c in range(grid.cols):
+            if not grid.present[r][c]:
+                continue
+            x, y = grid.center(r, c)
+            for below in (True, False):
+                rr = r + 1 if below else r - 1
+                if 0 <= rr < grid.rows and grid.present[rr][c]:
+                    continue
+                y0, y1 = (y + .58 * p, y + .76 * p) if below else (y - .76 * p, y - .58 * p)
+                if y0 < 0 or y1 > hsv.shape[0]:
+                    continue
+                sl = (slice(int(y0), int(y1)), slice(int(x - .35 * p), int(x + .35 * p)))
+                if red[sl].mean() > 0.6 and white[sl].mean() > 0.03:
+                    ends[below].append((r, c))
+    exits = sorted(ends[True], key=lambda rc: (rc[1], rc[0]))
+    entries = sorted(ends[False], key=lambda rc: (rc[1], rc[0]))
+    if len(exits) != len(entries):
+        return {}
+    return dict(zip(exits, entries))
+
+
 def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     R, C = grid.rows, grid.cols
@@ -148,17 +180,23 @@ def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
     hp = [[0] * C for _ in range(R)]
     jelly = [[False] * C for _ in range(R)]
     iceblocks = set()
+    portals = detect_portals(hsv, grid) if grid.light else {}
+    entries = set(portals.values())
     for r in range(R):
         for c in range(C):
             if not grid.present[r][c]:
                 continue
             cx, cy = grid.center(r, c)
+            # a portal tints the half of the cell next to its bar: sample the other half
+            shift = int(grid.pitch * 0.2) * ((r, c) in entries) - int(grid.pitch * 0.2) * ((r, c) in portals)
             t[r][c], ov[r][c], jelly[r][c], hp[r][c], ib = classify_patch(
-                *cell_feats(hsv, cx, cy, grid.pitch, cfg), grid.light)
+                *cell_feats(hsv, cx, cy + shift, grid.pitch, cfg), grid.light)
+            if shift:
+                ov[r][c] &= ~ICE                  # the portal's blue glow looks like an ice rim
             if ib:
                 iceblocks.add((r, c))
             if t[r][c] == SPECIAL:
                 b = int(grid.pitch / 2)
                 t[r][c] = special_kind(hsv[max(cy - b, 0):cy + b, max(cx - b, 0):cx + b])
     walls = detect_walls(hsv, grid) if grid.light else set()
-    return State(t, ov, hp, jelly, iceblocks, walls)
+    return State(t, ov, hp, jelly, iceblocks, walls, portals)

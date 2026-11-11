@@ -177,3 +177,9 @@ def test_walls_between_cells():
                      ((2, 0), (2, 1)), ((2, 2), (2, 3)), ((2, 3), (2, 4)), ((3, 1), (3, 2)), ((3, 1), (4, 1)),
                      ((3, 3), (3, 4)), ((4, 3), (4, 4)), ((5, 0), (5, 1)), ((5, 3), (5, 4))]
     assert not load("a_level24.png")[3].walls
+
+
+def test_portals_link_bottom_of_upper_island_to_top_of_lower():
+    s = load("a_portals.png")[3]
+    assert s.portals == {(5, 0): (6, 5), (5, 1): (6, 6), (5, 2): (6, 7), (5, 3): (6, 8)}
+    assert not load("a_walls.png")[3].portals
