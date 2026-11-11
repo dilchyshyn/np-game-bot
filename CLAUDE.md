@@ -90,10 +90,10 @@ Second account recording `samples/20261111_201910/` (levels 1–20, tutorials, l
 - level 3 tutorial: "more than 3 parcels → postal booster" (shown with a plus/T shape);
 - **timed levels** (e.g. level 7): header "Час 01:14" instead of "Ходів"; moves unlimited; timer runs always (also during animations) → bot must be fast (low depth, no idle waits); pieces with a "+5 ⏱" badge add 5 s;
 - white bubble-wrap tiles goal: cleared by an **adjacent** match (blocker-like, not a floor layer) — per the user, verify;
-- **cones** (`CONE`, done): swappable like a piece, never match, one hit removes them, fall like pieces (replay 181 vs 178). A dome "cone dispenser" sits above some boards (not modelled);
+- **cones** (`CONE`, done): swappable like a piece, never match, one hit removes them, fall like pieces (replay 181 vs 178). A dome dispenser sits above some boards: its picture shows what drops out next; when the cell below frees up that item drops and the dome shows the following one (user) — a *known* refill, not UNKNOWN (not modelled);
 - **walls** (done): thin red bars between cells, no swap across (user); replay says they neither cut matches nor stop falling;
 - **portals**: two-island levels with red arrows under the upper island's columns and over the lower island's — pieces (and the NP item) fall from the bottom of one island into the top of the other. Not modelled (gravity treats islands separately);
-- "+5 ⏱" pieces on timed levels are currently misread as SPECIAL;
+- "+5 ⏱" pieces on timed levels: a coloured piece that adds 5 s when it disappears in any way (match, blast…) (user); currently misread as SPECIAL;
 - replay on levels 1–20: 181/276 human moves explained (old account videos: 140/190).
 
 Special pieces — as told by the user (2026-11-11; same family as Royal Match), verify on the videos before relying on details:
