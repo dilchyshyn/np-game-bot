@@ -172,6 +172,24 @@ def detect_portals(hsv: np.ndarray, grid: Grid) -> dict:
     return dict(zip(exits, entries))
 
 
+def bonus_colour(hsv: np.ndarray, cx: int, cy: int, pitch: float, cfg: Config) -> int | None:
+    """A "+5 ⏱" piece (timed levels) has a red band with white text across its middle, which makes
+    the centre look red or unrecognisable. If the band is there, the piece colour is read from the
+    strip above it. → colour index, or None if this is not a banded piece."""
+    p = pitch
+    band = hsv[int(cy - .1 * p):int(cy + .1 * p), int(cx - .42 * p):int(cx + .42 * p)]
+    if band.size == 0:
+        return None
+    red = (((band[..., 0] <= 6) | (band[..., 0] >= 172)) & (band[..., 1] > 150) & (band[..., 2] > 150)).mean()
+    white = ((band[..., 1] < 50) & (band[..., 2] > 220)).mean()
+    if red < 0.4 or white < 0.08:
+        return None
+    top = Feat(hsv[int(cy - .38 * p):int(cy - .2 * p), int(cx - .3 * p):int(cx + .3 * p)], cfg)
+    fr = [top.frac(b) for b in PIECE_HUES]
+    best = int(np.argmax(fr))
+    return best if fr[best] > 0.5 else None
+
+
 def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     R, C = grid.rows, grid.cols
@@ -198,5 +216,9 @@ def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
             if t[r][c] == SPECIAL:
                 b = int(grid.pitch / 2)
                 t[r][c] = special_kind(hsv[max(cy - b, 0):cy + b, max(cx - b, 0):cx + b])
+            if t[r][c] in (0, 1, 2, 3, 4, SPECIAL) and grid.light:
+                col = bonus_colour(hsv, cx, cy, grid.pitch, cfg)
+                if col is not None:
+                    t[r][c] = col
     walls = detect_walls(hsv, grid) if grid.light else set()
     return State(t, ov, hp, jelly, iceblocks, walls, portals)
