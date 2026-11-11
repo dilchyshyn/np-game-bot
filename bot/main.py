@@ -16,6 +16,7 @@ from tools.overlay import draw
 from .classify import classify_cells
 from .config import ROOT, load_config
 from .device import screenshot, swipe, wait_stable
+from .digits import read_counter
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
 from .screen import classify_screen, is_timed
@@ -84,7 +85,9 @@ def main() -> None:
             time.sleep(2)
             continue
         ev = move.events
-        print(f"Хід {moves_done + 1}: {move.a} → {move.b}  оцінка {move.score:.0f} "
+        left = read_counter(frame, timed)
+        left_s = "" if left is None else (f"  [лишилось {left} с]" if timed else f"  [лишилось ходів: {left}]")
+        print(f"Хід {moves_done + 1}: {move.a} → {move.b}  оцінка {move.score:.0f}{left_s} "
               f"(згорить {ev.cleared}, лід {ev.ice}, желе {ev.jelly}, удари по блоках {ev.hits})")
 
         if args.dry_run:
