@@ -67,3 +67,12 @@ def test_wait_stable_never_returns_a_frame_started_before_the_call(monkeypatch):
     t_call = time.monotonic()
     img = device.wait_stable(cfg)
     assert started[int(img[0, 0, 0]) - 1] >= t_call
+
+
+def test_wait_stable_strict_gives_none_on_a_board_that_keeps_moving(monkeypatch):
+    n = iter(range(10 ** 6))
+    monkeypatch.setattr(device, "screenshot", lambda cfg: frame(board=next(n) % 2 * 255))
+    cfg = Config()
+    cfg.stable_timeout = 0.05
+    assert device.wait_stable(cfg, strict=True) is None
+    assert device.wait_stable(cfg) is not None

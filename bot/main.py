@@ -74,7 +74,14 @@ def main() -> None:
     last_screen = None
     last_timed = None
     while True:
-        frame = wait_stable(cfg, state_of)
+        frame = wait_stable(cfg, state_of, strict=True)
+        if frame is None:                      # still moving after the timeout
+            frame = screenshot(cfg)
+            if classify_screen(frame) == "game":
+                if last_screen != "moving":
+                    say("Поле ще рухається — чекаю, рішення на рухомому полі не приймаю…")
+                last_screen = "moving"
+                continue
         screen = classify_screen(frame)
         if screen != "game":
             # never swipe on anything but a clean level screen; a dialog during a live run means
@@ -135,7 +142,8 @@ def main() -> None:
         else:
             swipe(cfg, grid.center(*move.a), grid.center(*move.b))
             time.sleep(0.5)
-            if state_of(wait_stable(cfg, state_of)) == state.key():
+            settled = wait_stable(cfg, state_of, strict=True)
+            if settled is not None and state_of(settled) == state.key():
                 # The game spends a move even on a swap that matches nothing (user, 2026-11-11),
                 # so an unchanged board means recognition or the simulator is wrong: stop at once.
                 raise SystemExit("Поле не змінилося після ходу — хід витрачено даремно, отже розпізнавання "
@@ -175,10 +183,10 @@ def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, 
     time.sleep(0.7)
     swipe(cfg, grid.center(*cell), grid.center(*cell))                      # tap the cell
     time.sleep(0.5)
-    after = wait_stable(cfg, state_of)
+    after = wait_stable(cfg, state_of, strict=True)
     # the level may have just been won (no buttons on that screen): complain only if the game screen
     # is still there and the plate shows the same number
-    if classify_screen(after) == "game" and read_counts(after).get(glove) == counts[glove]:
+    if after is not None and classify_screen(after) == "game" and read_counts(after).get(glove) == counts[glove]:
         raise SystemExit("Рукавицю не застосовано (лічильник не зменшився) — зупиняюсь. Глянь debug/latest.png.")
     return True
 

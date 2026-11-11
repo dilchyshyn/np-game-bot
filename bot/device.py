@@ -75,12 +75,14 @@ def frame_diff(a: np.ndarray, b: np.ndarray, roi=None) -> float:
     return float((d > 40).mean()) * 100.0
 
 
-def wait_stable(cfg: Config, state_of=None) -> np.ndarray:
+def wait_stable(cfg: Config, state_of=None, strict: bool = False) -> np.ndarray | None:
     """Takes frames until the board settles (animations and cascades finished).
 
     Stable = few changed pixels inside the board area AND (if `state_of` is given) the same
     recognised state on two consecutive frames: ice glints add pixel noise but do not change the
-    recognised board, a cascade tail does. Returns the last frame after the timeout.
+    recognised board, a cascade tail does. After `cfg.stable_timeout` returns the last frame, or
+    None if `strict` — the live loop must never decide on a board that is still moving (first live
+    dry run: a long special chain outlasted the timeout and a mid-explosion frame was used).
 
     The next screenshot is taken in the background while the current one is recognised (capture
     ~0.5 s, recognition ~0.15 s). Only frames started inside this call are used, so nothing taken
@@ -103,8 +105,10 @@ def wait_stable(cfg: Config, state_of=None) -> np.ndarray:
             cur = grab()
             cur_key = state_of(cur) if state_of else None
             quiet = frame_diff(prev, cur, cfg.board_roi) < cfg.stable_diff
-            if (quiet and cur_key == prev_key) or time.monotonic() > deadline:
+            if quiet and cur_key == prev_key:
                 return cur
+            if time.monotonic() > deadline:
+                return None if strict else cur
             prev, prev_key = cur, cur_key
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
