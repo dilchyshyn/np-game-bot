@@ -26,6 +26,7 @@ from bot.config import Config, load_config
 from bot.device import frame_diff
 from bot.goal import read_goal
 from bot.grid import Grid, detect_grid
+from bot.screen import classify_screen
 from bot.solver import (BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, PROP, ROCKET_H, ROCKET_V, SPECIAL, UNKNOWN, Move,
                         State, best_move, find_moves, is_special)
 
@@ -121,6 +122,9 @@ def stable_states(frames, cfg: Config, every: bool = False):
     one (pixels in `board_roi`); mid-animation frames are skipped. The previous frame is then
     recognised lazily, so two quiet frames are still enough for a stable state."""
     def recognise(img):
+        if classify_screen(img) == "menu":      # the menu picture yields a bogus "grid"; banners and hint
+                                                # dialogs leave the board readable, keep them
+            return None
         grid = detect_grid(img, cfg)
         if grid is None:
             return None
