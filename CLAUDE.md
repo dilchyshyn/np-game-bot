@@ -14,6 +14,7 @@ Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova
   1. User plays one level **following the bot's hints** (`--dry-run --boosters`, hint picture `debug/latest.png`: red arrow = swipe from tail to head, red circle = tap a special; open it with `xdg-open`). Then analyse the run log (`debug/run_<ts>/log.txt` + frames; `tools.replay <run dir copied as *.stable>` compares the simulator with what happened).
   2. If the hints hold up: live `--max-moves 1` → 3 → 10 → full level, only with the user's go-ahead each time.
   3. Later: Monte Carlo refills (biggest strength gain), dome dispenser.
+- Stability: the game pulses its own move hint when the player idles and portals glow (0.5–1.7 % of the board keeps changing) → diff < `stable_diff` 1.5 % needs 2 equal recognised states, < `stable_diff_noisy` 2.5 % needs 3. Second dry run (2026-11-12): user won a jelly level following the hints (`debug/run_20261112_011307/`).
 - Stopping the bot: `kill -INT <pid>`; find it with `pgrep -f "m bot.main --dry-r[u]n"` (the bracket keeps pgrep from matching its own shell).
 - Not modelled: dome dispenser (known next item), Monte Carlo refills; ball combos are approximate.
 
@@ -94,7 +95,7 @@ Second account recording `samples/20261111_201910/` (levels 1–20, tutorials, l
 - white bubble-wrap tiles: blockers hit by adjacent matches; hits = 1 + yellow-black tape + steel grating (user; `classify.tile_hp`, level 9). Ice can hide under them (level 9) — with an ice goal a blocker hit scores 60;
 - **cones** (`CONE`, done): swappable like a piece, never match, one hit removes them, fall like pieces (replay 181 vs 178). A dome dispenser sits above some boards: its picture shows what drops out next; when the cell below frees up that item drops and the dome shows the following one (user) — a *known* refill, not UNKNOWN (not modelled);
 - **walls** (done): thin red bars between cells, no swap across (user); replay says they neither cut matches nor stop falling;
-- **portals**: two-island levels with red arrows under the upper island's columns and over the lower island's — pieces (and the NP item) fall from the bottom of one island into the top of the other. Not modelled (gravity treats islands separately);
+- **portals**: two-island levels with red arrows under the upper island's columns and over the lower island's — pieces (and the NP item) fall from the bottom of one island into the top of the other. Modelled (`State.portals`, exit → entry; also side-by-side islands, test `portal_islands.png`);
 - "+5 ⏱" pieces on timed levels: a coloured piece that adds 5 s when it disappears in any way (match, blast…) (user); currently misread as SPECIAL;
 - replay on levels 1–20: 181/276 human moves explained (old account videos: 140/190).
 
