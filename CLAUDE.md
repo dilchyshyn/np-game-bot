@@ -4,7 +4,7 @@ Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova
 
 ## Status (2026-11-11, end of session 2)
 
-- Phone connected: Xiaomi `2311DRK48G`, 1220×2712, Android 16. `adb exec-out screencap -p` takes 0.5–1.6 s per frame (raw is slower).
+- Phone connected: Xiaomi `2311DRK48G`, 1220×2712, Android 16. `bot.device.screenshot` = raw `screencap | gzip -1` on the phone, lossless, ~0.5 s per frame (PNG 0.82 s, raw 1.06 s: USB 2.0).
 - User recordings (not committed): `samples/20261111_151737/` (levels 22 cages + `drop` goal, 23 ice) and `samples/20261111_152225/` (level 24 ×3 attempts jelly, 25 jelly + cages, 26 pink blocks + jelly, lost); each has PNG frames and `video/*.mp4`. Gloves/boosters are used somewhere in these videos (user: "I showed what each glove does").
 - Done this session: Android recognition (grid by red outline, enclosed holes, ice, pink blocks, NP item, goal incl. `drop`), `bot/screen.py` (game/obscured/popup/menu), typed specials + effects + combos + tap moves in the solver, video colour fix, stop on unchanged board. 42 tests.
 - **In progress:** `tools.replay` extracts stable frames of each video into `<video>.stable/` (slow: ~1 frame/s per process, 4 in parallel; `*.stable.tmp` = unfinished — a rerun restarts that video from scratch, finished `*.stable/` dirs are reused). Baseline before typed specials: 128/191 human moves explained.
