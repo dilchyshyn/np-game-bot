@@ -207,3 +207,12 @@ def test_done_goals_are_dropped():
     img, cfg, _, _ = load("a_goal_done.png")
     g = read_goal(img, cfg)
     assert g.colors == {1, 2} and g.left == {"yellow": 1, "green": 3} and g.done == {"red", "blue"}
+
+
+def test_side_by_side_portal_islands():
+    # the thick island outline and portal glow used to glue all pieces into one blob (no grid)
+    img, cfg, g, s = load("portal_islands.png")
+    assert (g.rows, g.cols) == (8, 8)
+    assert all(row == [True] * 3 + [False] * 2 + [True] * 3 for row in g.present)
+    assert [s.t[r][0] for r in range(8)] == [2, 0, 0, 2, 3, 1, 1, 2]
+    assert s.portals == {(7, 0): (0, 5), (7, 1): (0, 6), (7, 2): (0, 7)}

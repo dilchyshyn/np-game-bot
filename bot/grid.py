@@ -132,9 +132,12 @@ def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
     mask = cv2.inRange(hsv, (0, cfg.s_min, cfg.v_min), (180, 255, 255))
     # желе (H 6-17) склеює сусідні фігурки в один блоб — прибираємо його з маски
     mask[cv2.inRange(hsv[:, :, 0], 6, 17) > 0] = 0
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     min_px = cfg.min_px_frac * img.shape[1]
+    # the opening scales with the piece size: on portal levels the red island outline and the
+    # portal glow are thick enough to survive a 5x5 opening and glue all pieces into one blob
+    k = max(5, int(min_px * 0.2))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     boxes = [cv2.boundingRect(c) for c in cnts]
     boxes = [b for b in boxes if 0.75 < b[2] / b[3] < 1.33 and min(b[2], b[3]) >= min_px]
     if len(boxes) < cfg.min_cells:

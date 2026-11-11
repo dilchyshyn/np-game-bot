@@ -18,6 +18,7 @@ class Config:
     serial: str = ""              # серійник пристрою, якщо підключено кілька
     swipe_ms: int = 150
     stable_diff: float = 1.5      # % змінених пікселів у зоні поля, нижче якого кадри «однакові»
+    stable_diff_noisy: float = 2.5  # below this: still if the recognised state repeats on 3 frames
     stable_timeout: float = 8.0
 
     # --- пошук сітки ---

@@ -101,11 +101,16 @@ def wait_stable(cfg: Config, state_of=None, strict: bool = False) -> np.ndarray 
         deadline = time.monotonic() + cfg.stable_timeout
         prev = grab()
         prev_key = state_of(prev) if state_of else None
+        same = 0            # consecutive frame pairs with an identical recognised state
         while True:
             cur = grab()
             cur_key = state_of(cur) if state_of else None
-            quiet = frame_diff(prev, cur, cfg.board_roi) < cfg.stable_diff
-            if quiet and cur_key == prev_key:
+            same = same + 1 if cur_key == prev_key else 0
+            diff = frame_diff(prev, cur, cfg.board_roi)
+            # the game's own idle hint (pulsing pieces) and portal glow keep 1-1.7% of the board
+            # changing forever; such a "noisy but still" board needs one more identical state
+            if same and (diff < cfg.stable_diff
+                         or (diff < cfg.stable_diff_noisy and same >= 2 and state_of)):
                 return cur
             if time.monotonic() > deadline:
                 return None if strict else cur
