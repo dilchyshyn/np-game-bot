@@ -12,7 +12,7 @@ Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova
   1. Finish replay on all 7 videos; check switches `ROCKET_ALONG`, `BLAST_JELLY`, `BLAST_KEEPS_CAGED`, `SQUARES` by explained-move counts; numbers into commit messages.
   2. Top-row cells under cages get refilled in reality, simulator leaves them empty — look at `gravity`.
   3. Glove boosters: the middle glove is selected (highlighted) in `samples/20261111_152225/0069…0071` and `0205…0207` (level 24); the user says all gloves are shown in the existing videos — no new recording needed. Find glove booster uses in the videos (counts under the board drop 4/5/2 → …), describe effects, model them, use only with `--boosters`.
-  4. Digits (moves left, goal counter) from templates cut out of recorded frames.
+  4. Digits: moves/timer counter done (`bot/digits.py`); goal counters (badges) still to do.
   5. `--dry-run` on the phone while the user plays.
 - Bot has still never swiped on the phone. Ask the user to enable Do Not Disturb and disable Telegram chat bubbles before any phone run (banners cover the goal/moves header).
 
@@ -89,7 +89,7 @@ Second account recording `samples/20261111_201910/` (levels 1–20, tutorials, l
 - level 2: orange "energy" cells goal (jelly-like, "Заряджай усі клітинки енергією доставки");
 - level 3 tutorial: "more than 3 parcels → postal booster" (shown with a plus/T shape);
 - **timed levels** (e.g. level 7): header "Час 01:14" instead of "Ходів"; moves unlimited; timer runs always (also during animations) → bot must be fast (low depth, no idle waits); pieces with a "+5 ⏱" badge add 5 s;
-- white bubble-wrap tiles goal: cleared by an **adjacent** match (blocker-like, not a floor layer) — per the user, verify;
+- white bubble-wrap tiles: blockers hit by adjacent matches; hits = 1 + yellow-black tape + steel grating (user; `classify.tile_hp`, level 9). Ice can hide under them (level 9) — with an ice goal a blocker hit scores 60;
 - **cones** (`CONE`, done): swappable like a piece, never match, one hit removes them, fall like pieces (replay 181 vs 178). A dome dispenser sits above some boards: its picture shows what drops out next; when the cell below frees up that item drops and the dome shows the following one (user) — a *known* refill, not UNKNOWN (not modelled);
 - **walls** (done): thin red bars between cells, no swap across (user); replay says they neither cut matches nor stop falling;
 - **portals**: two-island levels with red arrows under the upper island's columns and over the lower island's — pieces (and the NP item) fall from the bottom of one island into the top of the other. Not modelled (gravity treats islands separately);
