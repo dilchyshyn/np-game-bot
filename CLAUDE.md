@@ -7,11 +7,11 @@ Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova
 - Phone connected: Xiaomi `2311DRK48G`, 1220×2712, Android 16. `adb exec-out screencap -p` takes 0.5–1.6 s per frame (raw is slower).
 - User recordings (not committed): `samples/20261111_151737/` (levels 22 cages + `drop` goal, 23 ice) and `samples/20261111_152225/` (level 24 ×3 attempts jelly, 25 jelly + cages, 26 pink blocks + jelly, lost); each has PNG frames and `video/*.mp4`. Gloves/boosters are used somewhere in these videos (user: "I showed what each glove does").
 - Done this session: Android recognition (grid by red outline, enclosed holes, ice, pink blocks, NP item, goal incl. `drop`), `bot/screen.py` (game/obscured/popup/menu), typed specials + effects + combos + tap moves in the solver, video colour fix, stop on unchanged board. 42 tests.
-- **In progress:** `tools.replay` extracts stable frames of each video into `<video>.stable/` (slow: ~1 frame/s per process, 4 in parallel; `*.stable.tmp` = unfinished, delete and rerun if killed). Baseline before typed specials: 128/191 human moves explained.
+- **In progress:** `tools.replay` extracts stable frames of each video into `<video>.stable/` (slow: ~1 frame/s per process, 4 in parallel; `*.stable.tmp` = unfinished — a rerun restarts that video from scratch, finished `*.stable/` dirs are reused). Baseline before typed specials: 128/191 human moves explained.
 - **Next (in order):**
   1. Finish replay on all 7 videos; check switches `ROCKET_ALONG`, `BLAST_JELLY`, `BLAST_KEEPS_CAGED`, `SQUARES` by explained-move counts; numbers into commit messages.
   2. Top-row cells under cages get refilled in reality, simulator leaves them empty — look at `gravity`.
-  3. Find glove booster uses in the videos (counts under the board drop 4/5/2 → …), describe effects, model them, use only with `--boosters`.
+  3. Glove boosters: the middle glove is selected (highlighted) in `samples/20261111_152225/0069…0071` and `0205…0207` (level 24); the user says all gloves are shown in the existing videos — no new recording needed. Find glove booster uses in the videos (counts under the board drop 4/5/2 → …), describe effects, model them, use only with `--boosters`.
   4. Digits (moves left, goal counter) from templates cut out of recorded frames.
   5. `--dry-run` on the phone while the user plays.
 - Bot has still never swiped on the phone. Ask the user to enable Do Not Disturb and disable Telegram chat bubbles before any phone run (banners cover the goal/moves header).
