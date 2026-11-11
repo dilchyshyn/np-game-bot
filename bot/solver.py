@@ -646,9 +646,10 @@ def apply_glove(s: State, glove: str, cell: Cell) -> tuple[State, Events]:
     return n, ev
 
 
-def best_glove(s: State, goal: Goal, counts: dict) -> tuple[str, Cell, State, Events] | None:
-    """Most goal units from one glove use, over the gloves with a positive count."""
-    best = None
+def glove_options(s: State, goal: Goal, counts: dict) -> list[tuple[str, Cell, State, Events]]:
+    """Every distinct glove use available (one per row for the hook, per column for the uppercut,
+    unless jelly makes the tapped cell matter)."""
+    out = []
     for glove, fn in GLOVE_CELLS.items():
         if not counts.get(glove):
             continue
@@ -657,36 +658,80 @@ def best_glove(s: State, goal: Goal, counts: dict) -> tuple[str, Cell, State, Ev
             for c in range(s.C):
                 if s.t[r][c] is None or s.t[r][c] == EMPTY:
                     continue
-                key = tuple(fn(s, r, c)) if glove != "jab" else (r, c)
-                if key in seen and not any(s.jelly[x][y] for x, y in fn(s, r, c)):
-                    continue                               # same line: only the jelly origin matters
+                cells = fn(s, r, c)
+                key = (r, c) if glove == "jab" else (tuple(cells), s.jelly[r][c])
+                if key in seen:
+                    continue
                 seen.add(key)
                 after, ev = apply_glove(s, glove, (r, c))
-                score = (goal_units(ev, goal), ev.value(goal))
-                if best is None or score > best[0]:
-                    best = (score, glove, (r, c), after, ev)
-    return None if best is None or best[0][0] == 0 else best[1:]
+                out.append((glove, (r, c), after, ev))
+    return out
 
 
-def glove_plan(s: State, goal: Goal, counts: dict) -> list[tuple[str, Cell]] | None:
-    """Gloves (greedy, best first) that, followed by the best single move, complete every goal — or
-    None if even all available gloves would not win. Gloves are scarce and per account: never spend
-    one on a level that stays lost. Refills are UNKNOWN in the simulation, so this errs on the side
-    of not using gloves."""
+def best_glove(s: State, goal: Goal, counts: dict) -> tuple[str, Cell, State, Events] | None:
+    """Most goal units from one glove use, over the gloves with a positive count."""
+    opts = glove_options(s, goal, counts)
+    if not opts:
+        return None
+    best = max(opts, key=lambda o: (goal_units(o[3], goal), o[3].value(goal)))
+    return None if goal_units(best[3], goal) == 0 else best
+
+
+def win_line(s: State, goal: Goal, moves_left: int, beam: int = 6) -> bool:
+    """Can `moves_left` moves complete every goal, as far as the simulator can tell? Refills are
+    UNKNOWN, so a line that needs lucky new pieces is not found (errs on the side of "no")."""
+    if not goal.counted():
+        return False
+    if not goal.known():
+        return True
+    if moves_left <= 0:
+        return False
+    moves = find_moves(s, goal, final=moves_left == 1)
+    for m in moves:
+        if not goal.after(m.events).known():
+            return True
+    if moves_left == 1:
+        return False
+    moves.sort(key=lambda m: m.value, reverse=True)
+    return any(win_line(m.after, goal.after(m.events), moves_left - 1, beam) for m in moves[:beam])
+
+
+def glove_plan(s: State, goal: Goal, counts: dict, moves_left: int = 1, width: int = 6,
+               beam: int = 6, max_gloves: int = 0) -> list[tuple[str, Cell]] | None:
+    """Gloves to use now so that the remaining `moves_left` moves win the level: [] if they win
+    without gloves, None if no glove sequence the search finds wins (then keep the gloves — they are
+    per account, never spend one on a level that stays lost).
+
+    Beam search over glove sequences: a glove may score goal units itself or set up a move — clear
+    a blocker so a rocket falls next to a bomb, open a line for a ball. Each step keeps the `width`
+    best positions, ranked by goal units of the glove plus the value of the best move after it."""
     if not goal.counted():
         return None
-    counts = dict(counts)
-    plan: list[tuple[str, Cell]] = []
-    while True:
-        m = best_move(s, goal, depth=1, moves_left=1)
-        if m is not None and m.wins:
-            return plan
-        pick = best_glove(s, goal, counts)
-        if pick is None:
+    if win_line(s, goal, moves_left, beam):
+        return []
+    limit = max_gloves or sum(n for n in counts.values() if n)
+    frontier = [(s, goal, dict(counts), [])]
+    for _ in range(limit):
+        ranked = []
+        for st, g, cnt, plan in frontier:
+            for glove, cell, after, ev in glove_options(st, g, cnt):
+                g2 = g.after(ev)
+                step = plan + [(glove, cell)]
+                if not g2.known():
+                    return step
+                cnt2 = dict(cnt)
+                cnt2[glove] -= 1
+                moves = find_moves(after, g2, final=moves_left == 1)
+                if any(not g2.after(m.events).known() for m in moves):
+                    return step                            # glove(s) + one move win
+                h = 1000.0 * goal_units(ev, g) + max((m.value for m in moves), default=0.0)
+                ranked.append((h, after, g2, cnt2, step))
+        if not ranked:
             return None
-        glove, cell, s, ev = pick
-        plan.append((glove, cell))
-        counts[glove] -= 1
-        goal = goal.after(ev)
-        if not goal.known():
-            return plan
+        ranked.sort(key=lambda x: x[0], reverse=True)
+        frontier = [x[1:] for x in ranked[:width]]
+        if moves_left > 1:
+            for after, g2, _, step in frontier:
+                if win_line(after, g2, moves_left, beam):
+                    return step
+    return None

@@ -36,7 +36,8 @@ def main() -> None:
     ap.add_argument("--boosters", action="store_true",
                     help="дозволити рукавиці: їх мало і вони на акаунт, тож лише в кінці рівня, коли без них програш")
     ap.add_argument("--boost-moves", type=int, default=1,
-                    help="рукавиці — коли лишилось стільки ходів чи менше (вони не витрачають хід, тож 1 = перед останнім)")
+                    help="рукавиці — лише коли лишилось стільки ходів чи менше і без них рівень не виграти "
+                         "(1 = перед останнім ходом: раніше нові фішки згори ще можуть допомогти)")
     ap.add_argument("--untyped-specials", action="store_true",
                     help="дозволити ходи зі спецфішкою нерозпізнаного типу (за замовчуванням ні: це може бути хибне розпізнавання)")
     ap.add_argument("--boost-seconds", type=int, default=10, help="те саме для рівнів на час, у секундах")
@@ -146,17 +147,19 @@ def main() -> None:
 
 
 def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say=print) -> bool:
-    """Before the last move of a level that the best move can't finish: use a glove, but only if the
-    simulator says the available gloves (plus that last move) do complete every goal. Gloves are per
-    account and scarce — never spent on a level that stays lost. Returns True if one was used
-    (or, in dry-run, suggested)."""
-    if left is None or move.wins:
+    """Last resort near the end of a level: when the remaining moves can't win, but some gloves
+    followed by those moves can (a glove may score goal units itself or set up a combo), use the
+    first glove of that plan; the loop re-plans after it. Gloves are per account and scarce — never
+    spent on a level that stays lost. Returns True if one was used (or, in dry-run, suggested)."""
+    if left is None or left < 1 or move.wins:
         return False
     if left > (args.boost_seconds if timed else args.boost_moves):
         return False
     counts = read_counts(frame)
-    plan = glove_plan(state, goal, counts)
-    if not plan:
+    # timed levels: the clock runs while the bot thinks, so a narrower search
+    plan = glove_plan(state, goal, {k: v or 0 for k, v in counts.items()}, moves_left=1 if timed else left,
+                      width=3 if timed else 6)
+    if not plan:                     # [] = the moves alone win; None = gloves don't save it either
         return False
     if args.boost_max and len(plan) > args.boost_max:
         say(f"Рівень можна дотягнути лише {len(plan)} рукавицями (дозволено {args.boost_max}) — не чіпаю жодної.")

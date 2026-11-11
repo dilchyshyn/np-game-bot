@@ -291,3 +291,20 @@ def test_glove_plan_only_when_it_wins():
     assert glove_plan(s, Goal(ice=True, left={"ice": 3}), counts) == [("hook", (1, 0))]
     assert glove_plan(s, Goal(ice=True, left={"ice": 9}), counts) is None      # still lost: keep the glove
     assert glove_plan(s, Goal(ice=True), counts) is None                        # count unknown: keep it
+
+
+def test_glove_sets_up_a_combo_that_wins():
+    # rocket above a stone, bomb below it; ice to break at the far right of rows 2 and 3.
+    # Nothing wins in one move, but a jab on the stone drops the rocket onto the bomb's
+    # neighbour, and rocket + bomb (three rows and three columns) reaches both ice cells.
+    from bot.solver import glove_plan
+    I = ICE
+    s = State([[Y, ROCKET_H, P, G, B],
+               [G, BLOCK, B, P, Y],
+               [P, BOMB, Y, B, G],
+               [B, G, P, Y, B]],
+              ov=[[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, I], [0, 0, 0, 0, I]])
+    g = Goal(ice=True, left={"ice": 2})
+    assert best_move(s, g, depth=1, moves_left=1).wins is False
+    assert glove_plan(s, g, {"hook": 0, "jab": 1, "uppercut": 0}) == [("jab", (1, 1))]
+    assert glove_plan(s, g, {"hook": 0, "jab": 0, "uppercut": 0}) is None
