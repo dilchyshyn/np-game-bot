@@ -40,8 +40,9 @@ def main() -> None:
     ap.add_argument("--untyped-specials", action="store_true",
                     help="дозволити ходи зі спецфішкою нерозпізнаного типу (за замовчуванням ні: це може бути хибне розпізнавання)")
     ap.add_argument("--boost-seconds", type=int, default=10, help="те саме для рівнів на час, у секундах")
-    ap.add_argument("--boost-max", type=int, default=1,
-                    help="скільки рукавиць щонайбільше витратити, щоб дотягнути рівень (план довший — не чіпати жодної)")
+    ap.add_argument("--boost-max", type=int, default=0,
+                    help="скільки рукавиць щонайбільше витратити на рівень (0 = скільки треба для перемоги; "
+                         "план довший — не чіпати жодної)")
     ap.add_argument("--no-log", action="store_true", help="не зберігати кадри й рішення в debug/run_<час>/")
     args = ap.parse_args()
 
@@ -157,7 +158,7 @@ def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, 
     plan = glove_plan(state, goal, counts)
     if not plan:
         return False
-    if len(plan) > args.boost_max:
+    if args.boost_max and len(plan) > args.boost_max:
         say(f"Рівень можна дотягнути лише {len(plan)} рукавицями (дозволено {args.boost_max}) — не чіпаю жодної.")
         return False
     glove, cell = plan[0]
