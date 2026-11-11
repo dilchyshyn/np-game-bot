@@ -227,3 +227,27 @@ def test_goal_units_beyond_the_badge_count_are_worthless():
     m_full = best_move(s, full, depth=1)
     m_near = best_move(s, nearly, depth=1)
     assert m_full.score > m_near.score
+
+
+def test_gloves_clear_row_cell_column_without_a_move():
+    from bot.solver import apply_glove, best_glove
+    s = State([[R, Y, G, B],
+               [P, R, Y, G],
+               [B, G, R, Y]], ov=[[0, 0, 0, 0], [ICE, ICE, 0, ICE], [0, 0, 0, 0]])
+    _, ev = apply_glove(s, "hook", (1, 2))
+    assert ev.ice == 3 and ev.cleared == 4
+    _, ev = apply_glove(s, "jab", (1, 0))
+    assert ev.ice == 1 and ev.cleared == 1
+    _, ev = apply_glove(s, "uppercut", (0, 3))
+    assert ev.ice == 1 and ev.cleared == 3
+    g = Goal(ice=True, left={"ice": 3})
+    glove, cell, ev = best_glove(s, g, {"hook": 1, "jab": 2, "uppercut": 0})
+    assert glove == "hook" and cell[0] == 1
+    assert best_glove(s, g, {"hook": 0, "jab": 0, "uppercut": 0}) is None
+
+
+def test_glove_spreads_jelly_only_from_a_jelly_cell():
+    from bot.solver import apply_glove
+    s = State([[R, Y, G, B]], jelly=[[True, False, False, False]])
+    assert apply_glove(s, "hook", (0, 0))[1].jelly == 3
+    assert apply_glove(s, "hook", (0, 2))[1].jelly == 0

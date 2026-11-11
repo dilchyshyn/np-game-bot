@@ -546,3 +546,61 @@ def best_move(s: State, goal: Goal | None = None, depth: int = 2, beam: int = 8,
             if nxt:
                 m.score = m.value + FUTURE * nxt.score
     return max(moves, key=lambda m: m.score)
+
+
+def goal_units(ev: Events, g: Goal) -> int:
+    """Goal units this move achieves (capped by what is still needed)."""
+    left = g.left
+
+    def cap(name: str, n: int) -> int:
+        return min(n, left[name]) if name in left else n
+
+    n = sum(cap(COLORS[c], ev.colors[c]) for c in g.colors)
+    n += cap("ice", ev.ice) if g.ice else 0
+    n += cap("jelly", ev.jelly) if g.jelly else 0
+    n += cap("blocks", ev.hits) if g.blocks else 0
+    n += cap("drop", ev.drop) if g.drop else 0
+    return n
+
+
+# glove boosters (see bot/boosters.py): hook = row, jab = one cell, uppercut = column
+GLOVE_CELLS = {
+    "hook": lambda s, r, c: [(r, k) for k in range(s.C)],
+    "jab": lambda s, r, c: [(r, c)],
+    "uppercut": lambda s, r, c: [(k, c) for k in range(s.R)],
+}
+
+
+def apply_glove(s: State, glove: str, cell: Cell) -> tuple[State, Events]:
+    """A glove hit on `cell`: like a special's blast (no move spent). Jelly spreads over the cleared
+    cells only if the tapped cell has jelly (user, same as for specials)."""
+    n, ev = s.copy(), Events()
+    depth = sum(r for r, _ in _items(s))
+    chain: list = []
+    _blast(n, GLOVE_CELLS[glove](n, *cell), ev, n.jelly[cell[0]][cell[1]], chain)
+    _run_chain(n, ev, chain)
+    resolve(n, ev)
+    _collect_items(n, ev, depth)
+    return n, ev
+
+
+def best_glove(s: State, goal: Goal, counts: dict) -> tuple[str, Cell, Events] | None:
+    """Most goal units from one glove use, over the gloves with a positive count."""
+    best = None
+    for glove, fn in GLOVE_CELLS.items():
+        if not counts.get(glove):
+            continue
+        seen = set()
+        for r in range(s.R):
+            for c in range(s.C):
+                if s.t[r][c] is None or s.t[r][c] == EMPTY:
+                    continue
+                key = tuple(fn(s, r, c)) if glove != "jab" else (r, c)
+                if key in seen and not any(s.jelly[x][y] for x, y in fn(s, r, c)):
+                    continue                               # same line: only the jelly origin matters
+                seen.add(key)
+                _, ev = apply_glove(s, glove, (r, c))
+                score = (goal_units(ev, goal), ev.value(goal))
+                if best is None or score > best[0]:
+                    best = (score, glove, (r, c), ev)
+    return None if best is None or best[0][0] == 0 else (best[1], best[2], best[3])

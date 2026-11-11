@@ -11,7 +11,7 @@ Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova
 - **Next (in order):**
   1. Finish replay on all 7 videos; check switches `ROCKET_ALONG`, `BLAST_JELLY`, `BLAST_KEEPS_CAGED`, `SQUARES` by explained-move counts; numbers into commit messages.
   2. Top-row cells under cages get refilled in reality, simulator leaves them empty — look at `gravity`.
-  3. Glove boosters: the middle glove is selected (highlighted) in `samples/20261111_152225/0069…0071` and `0205…0207` (level 24); the user says all gloves are shown in the existing videos — no new recording needed. Find glove booster uses in the videos (counts under the board drop 4/5/2 → …), describe effects, model them, use only with `--boosters`.
+  3. (done) Glove boosters: the middle glove is selected (highlighted) in `samples/20261111_152225/0069…0071` and `0205…0207` (level 24); the user says all gloves are shown in the existing videos — no new recording needed. Find glove booster uses in the videos (counts under the board drop 4/5/2 → …), describe effects, model them, use only with `--boosters`.
   4. Digits done: moves/timer (`bot/digits.py`), goal badges (`goal.read_badges` → `Goal.left`; value capped by it). A done goal keeps its icon with a **green tick** → `Goal.done`, removed from the goal.
   5. `--dry-run` on the phone while the user plays.
 - Bot has still never swiped on the phone. Ask the user to enable Do Not Disturb and disable Telegram chat bubbles before any phone run (banners cover the goal/moves header).
@@ -83,7 +83,7 @@ Inferred from videos, checked with `tools.replay`; recheck all on the user's rec
 
 Costs (user, 2026-11-11): **every swipe spends a move, even one that matches nothing**; tapping a special spends a move too. So a wrong swipe is never free — the bot must only make moves the simulator is sure are valid.
 
-Glove boosters (three buttons under the board, limited counts, e.g. 4/5/2): counts are **per account, not per level** (0 = none left) — a scarce resource; use only with `--boosters` and only to avoid losing a level. From the level 1 tutorial (`samples/20261111_201910/video/npgame_01`, 41–47 s): **left = Hook** ("Хук справа звільнить весь рядок") clears a row, **middle = Jab** ("Джеб звільнить потрібну клітинку") clears one chosen cell, **right = Uppercut** ("Аперкот звільнить весь стовпець") clears a column. Not modelled yet.
+Glove boosters (three buttons under the board, limited counts, e.g. 4/5/2): counts are **per account, not per level** (0 = none left) — a scarce resource; use only with `--boosters` and only to avoid losing a level. From the level 1 tutorial (`samples/20261111_201910/video/npgame_01`, 41–47 s): **left = Hook** ("Хук справа звільнить весь рядок") clears a row, **middle = Jab** ("Джеб звільнить потрібну клітинку") clears one chosen cell, **right = Uppercut** ("Аперкот звільнить весь стовпець") clears a column. Modelled (`bot/boosters.py`, `solver.apply_glove/best_glove`): tap the glove, then a cell; no move spent; jelly spreads only from a jelly tap cell (user). Counts read from the plates under the buttons. Replay of 10 recorded uses: glove 0.85–1.00 vs best plain move 0.56–0.99. Bot uses one only with `--boosters`, when ≤2 moves / ≤10 s are left and the best move can't finish the goal.
 
 Second account recording `samples/20261111_201910/` (levels 1–20, tutorials, light theme), user notes:
 - level 2: orange "energy" cells goal (jelly-like, "Заряджай усі клітинки енергією доставки");

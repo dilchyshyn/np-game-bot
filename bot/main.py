@@ -3,6 +3,7 @@
     python -m bot.main --dry-run            # лише підказки: хід у консолі + debug/latest.png, свайпаєш сам
     python -m bot.main --max-moves 3        # бот сам робить 3 ходи й зупиняється
     python -m bot.main --target red,ice     # задати ціль вручну, якщо з екрана читається неправильно
+    python -m bot.main --boosters           # дозволити рукавиці (лише в кінці рівня, коли інакше програш)
 """
 from __future__ import annotations
 
@@ -16,11 +17,12 @@ from tools.overlay import draw
 from .classify import classify_cells
 from .config import ROOT, load_config
 from .device import screenshot, swipe, wait_stable
+from .boosters import NAMES, button, read_counts
 from .digits import read_counter
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
 from .screen import classify_screen, is_timed
-from .solver import best_move
+from .solver import best_glove, best_move, goal_units
 
 
 def main() -> None:
@@ -31,6 +33,10 @@ def main() -> None:
     ap.add_argument("--depth", type=int, default=0, help="глибина перебору (за замовчуванням з конфігу)")
     ap.add_argument("--timed-depth", type=int, default=0,
                     help="глибина на рівнях на час (0 = як --depth; пошук ≤0.5 с, скриншот довший)")
+    ap.add_argument("--boosters", action="store_true",
+                    help="дозволити рукавиці: їх мало і вони на акаунт, тож лише в кінці рівня, коли без них програш")
+    ap.add_argument("--boost-moves", type=int, default=2, help="рукавиці — коли лишилось стільки ходів чи менше")
+    ap.add_argument("--boost-seconds", type=int, default=10, help="те саме для рівнів на час, у секундах")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -89,6 +95,8 @@ def main() -> None:
             continue
         ev = move.events
         left = read_counter(frame, timed)
+        if args.boosters and use_glove(args, frame, grid, state, goal, move, left, timed, state_of):
+            continue
         left_s = "" if left is None else (f"  [лишилось {left} с]" if timed else f"  [лишилось ходів: {left}]")
         print(f"Хід {moves_done + 1}: {move.a} → {move.b}  оцінка {move.score:.0f}{left_s} "
               f"(згорить {ev.cleared}, лід {ev.ice}, желе {ev.jelly}, удари по блоках {ev.hits})")
@@ -109,6 +117,39 @@ def main() -> None:
         if args.max_moves and moves_done >= args.max_moves:
             print("Досягнуто ліміту ходів.")
             return
+
+
+def use_glove(args, frame, grid, state, goal, move, left, timed, state_of) -> bool:
+    """End of a level the normal move can't finish: use the glove that gets the most goal units.
+    Gloves are per account and scarce, so only when few moves/seconds are left and the best move
+    falls short of what the goal still needs. Returns True if a glove was used (or suggested)."""
+    if left is None or not goal.left:
+        return False
+    if left > (args.boost_seconds if timed else args.boost_moves):
+        return False
+    need = sum(goal.left.values())
+    if goal_units(move.events, goal) >= need:
+        return False                                   # the normal move finishes the level
+    counts = read_counts(frame)
+    pick = best_glove(state, goal, counts)
+    if pick is None:
+        return False
+    glove, cell, ev = pick
+    print(f"Рукавиця: {NAMES[glove]} на {cell}  (ціль +{goal_units(ev, goal)} з {need}; "
+          f"лишилось рукавиць: {counts[glove]})")
+    cfg = load_config()
+    if args.dry_run:
+        while state_of(screenshot(cfg)) == state.key():
+            time.sleep(0.3)
+        return True
+    swipe(cfg, button(frame.shape, glove), button(frame.shape, glove))     # tap the glove
+    time.sleep(0.7)
+    swipe(cfg, grid.center(*cell), grid.center(*cell))                      # tap the cell
+    time.sleep(0.5)
+    after = wait_stable(cfg, state_of)
+    if read_counts(after).get(glove) != counts[glove] - 1:
+        raise SystemExit("Рукавицю не застосовано (лічильник не зменшився) — зупиняюсь. Глянь debug/latest.png.")
+    return True
 
 
 if __name__ == "__main__":
