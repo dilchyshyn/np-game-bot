@@ -71,9 +71,12 @@ def main() -> None:
             continue
         state = classify_cells(frame, grid, cfg)
         goal = fixed_goal or read_goal(frame, cfg)
-        if describe(goal) != last_goal:
-            last_goal = describe(goal)
-            print(f"Ціль: {last_goal}")
+        goal_s = describe(goal) + (f"  (лишилось: {', '.join(f'{k} {v}' for k, v in goal.left.items())})"
+                                   if goal.left else "") + (f"  (виконано: {', '.join(sorted(goal.done))})"
+                                                            if goal.done else "")
+        if goal_s != last_goal:
+            last_goal = goal_s
+            print(f"Ціль: {goal_s}")
         timed = is_timed(frame)
         if timed != last_timed:
             last_timed = timed

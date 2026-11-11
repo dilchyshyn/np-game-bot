@@ -217,3 +217,13 @@ def test_portal_feeds_the_lower_island():
     gravity(s)
     assert [s.t[r][1] for r in (2, 3, 4)] == [P, R, R]       # P came through the portal
     assert [s.t[r][0] for r in (0, 1)] == [UNKNOWN, Y]      # the upper island refills from the top
+
+
+def test_goal_units_beyond_the_badge_count_are_worthless():
+    s = State([[R, R, Y, R, R],
+               [G, B, R, P, Y]])
+    full = Goal(colors={R})
+    nearly = Goal(colors={R}, left={"red": 1})
+    m_full = best_move(s, full, depth=1)
+    m_near = best_move(s, nearly, depth=1)
+    assert m_full.score > m_near.score

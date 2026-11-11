@@ -12,7 +12,7 @@ Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova
   1. Finish replay on all 7 videos; check switches `ROCKET_ALONG`, `BLAST_JELLY`, `BLAST_KEEPS_CAGED`, `SQUARES` by explained-move counts; numbers into commit messages.
   2. Top-row cells under cages get refilled in reality, simulator leaves them empty — look at `gravity`.
   3. Glove boosters: the middle glove is selected (highlighted) in `samples/20261111_152225/0069…0071` and `0205…0207` (level 24); the user says all gloves are shown in the existing videos — no new recording needed. Find glove booster uses in the videos (counts under the board drop 4/5/2 → …), describe effects, model them, use only with `--boosters`.
-  4. Digits: moves/timer counter done (`bot/digits.py`); goal counters (badges) still to do.
+  4. Digits done: moves/timer (`bot/digits.py`), goal badges (`goal.read_badges` → `Goal.left`; value capped by it). A done goal keeps its icon with a **green tick** → `Goal.done`, removed from the goal.
   5. `--dry-run` on the phone while the user plays.
 - Bot has still never swiped on the phone. Ask the user to enable Do Not Disturb and disable Telegram chat bubbles before any phone run (banners cover the goal/moves header).
 
@@ -65,7 +65,7 @@ Environment: Fedora/Wayland, Python 3.15 in `.venv` (deps: opencv-python-headles
 - `bot/device.py` — ADB screencap/swipe. Stability = few changed pixels inside `board_roi` **and** identical recognised state on two consecutive frames (ice glints add pixel noise; cascade tails change state; the mascot above the board animates constantly).
 - `bot/grid.py` — lattice pitch/phase from saturated piece blobs (jelly hue 6–17 masked out — it glues blobs), then every lattice node in `board_roi` tested for "not background" (dark theme) or "inside the outline and not an enclosed hole" (light theme, `Grid.light`). Pitch differs per level; boards can be several islands — don't filter nodes by connectivity.
 - `bot/classify.py` — hue features: cell centre = content, cell rim = layers (ice, cage, jelly). Hue bands documented at top of file.
-- `bot/goal.py` — goal from icons in the «Цілі» panel by hue (no OCR): colours, `ice`, `jelly`, `drop` (NP-logo item must reach the bottom; solver cell type `ITEM`, collection rule is an assumption). The periwinkle counter badge is masked out; a green check replaces the icon when a goal is done.
+- `bot/goal.py` — goal from icons in the «Цілі» panel by hue (no OCR): colours, `ice`, `jelly`, `drop` (NP-logo item must reach the bottom; solver cell type `ITEM`, collection rule is an assumption). The periwinkle counter badge is read (`Goal.left`); a done goal keeps its icon and gets a green tick badge (`Goal.done`).
 - `bot/solver.py` — `State` (`t` content, `ov` layers, `hp` blocker strength, `jelly`), `simulate`/`resolve`/`gravity`, beam search `best_move(depth=3, beam=8)` (≤0.5 s), scoring `Events.value(goal)`. Rule switches: `LOCKING`, `SQUARES`.
 - `bot/main.py` — loop; swipes only when `screen.classify_screen` says `game`; stops for good on a dialog (lost level) and when the board is unchanged after a swipe.
 - `tools/replay.py` — finds the human move between stable states, compares simulated vs. real board on known cells, lists top mismatches.

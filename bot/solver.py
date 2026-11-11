@@ -120,6 +120,8 @@ class Goal:
     jelly: bool = False
     blocks: bool = False
     drop: bool = False            # bring the NP-logo item down to the bottom of the board
+    left: dict = field(default_factory=dict)   # units still to collect, by goal name (from the badges)
+    done: set = field(default_factory=set)     # goals already completed (green tick), by name
 
     def known(self) -> bool:
         return bool(self.colors) or self.ice or self.jelly or self.blocks or self.drop
@@ -144,12 +146,18 @@ class Events:
     def value(self, g: Goal) -> float:
         any_goal = g.known()
         v = float(self.cleared)
-        v += 100.0 * sum(self.colors[c] for c in g.colors)
-        v += (100.0 if g.ice or not any_goal else 15.0) * self.ice
-        v += (100.0 if g.jelly or not any_goal else 0.0) * self.jelly
+        left = g.left
+
+        def cap(name: str, n: int) -> int:
+            """Units beyond what the goal still needs (badge number) count for nothing."""
+            return min(n, left[name]) if name in left else n
+
+        v += 100.0 * sum(cap(COLORS[c], self.colors[c]) for c in g.colors)
+        v += (100.0 if g.ice or not any_goal else 15.0) * (cap("ice", self.ice) if g.ice else self.ice)
+        v += (100.0 if g.jelly or not any_goal else 0.0) * (cap("jelly", self.jelly) if g.jelly else self.jelly)
         # blockers are always worth hitting (they open the board); with an ice goal they may hide ice
         # (level 9: iced pieces appear where white tiles broke), so a hit is worth more than half an ice
-        v += (100.0 if g.blocks else 60.0 if g.ice else 25.0) * self.hits
+        v += (100.0 * cap("blocks", self.hits) if g.blocks else (60.0 if g.ice else 25.0) * self.hits)
         v += 15.0 * self.cage
         v += self.created + V_ACTIVATE * self.activated
         v += (100.0 if any_goal else 30.0) * self.fly + self.bonus

@@ -191,3 +191,19 @@ def test_white_tile_layers_add_hits():
     assert [s.hp[3][0], s.hp[3][8], s.hp[7][4]] == [3, 3, 3]
     assert [s.hp[8][c] for c in range(1, 8)] == [2] * 7
     assert s.hp[4][0] == 1 and s.t[4][0] == BLOCK
+
+
+@pytest.mark.parametrize("name, left", [
+    ("a_level23.png", {"ice": 37}), ("a_level24.png", {"jelly": 63}), ("a_timed.png", {"blocks": 31}),
+    ("a_walls.png", {"drop": 2}), ("a_tiles.png", {"ice": 22}),
+])
+def test_goal_counters(name, left):
+    img, cfg, _, _ = load(name)
+    assert read_goal(img, cfg).left == left
+
+
+def test_done_goals_are_dropped():
+    # red and blue carry a green tick; yellow 1 and green 3 are still to collect
+    img, cfg, _, _ = load("a_goal_done.png")
+    g = read_goal(img, cfg)
+    assert g.colors == {1, 2} and g.left == {"yellow": 1, "green": 3} and g.done == {"red", "blue"}
