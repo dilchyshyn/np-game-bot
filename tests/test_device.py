@@ -46,3 +46,24 @@ def test_decode_raw_screencap():
     for header in (np.array([2, 3, 1], "<u4"), np.array([2, 3, 1, 1], "<u4")):   # old / new Android
         img = device.decode_raw(header.tobytes() + rgba.tobytes())
         assert img.shape == (3, 2, 3) and tuple(img[0, 0]) == (10, 0, 200)   # BGR
+
+
+def test_wait_stable_never_returns_a_frame_started_before_the_call(monkeypatch):
+    # the prefetched capture still in flight when wait_stable returns (e.g. taken before a swipe)
+    # must not be used by the next call
+    import time
+    started = []
+
+    def shot(cfg):
+        started.append(time.monotonic())
+        time.sleep(0.02)
+        img = frame()
+        img[0, 0] = len(started)          # frame id
+        return img
+
+    monkeypatch.setattr(device, "screenshot", shot)
+    cfg = Config()
+    device.wait_stable(cfg)
+    t_call = time.monotonic()
+    img = device.wait_stable(cfg)
+    assert started[int(img[0, 0, 0]) - 1] >= t_call

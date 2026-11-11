@@ -4,6 +4,7 @@ from __future__ import annotations
 import subprocess
 import time
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
@@ -75,20 +76,35 @@ def frame_diff(a: np.ndarray, b: np.ndarray, roi=None) -> float:
 
 
 def wait_stable(cfg: Config, state_of=None) -> np.ndarray:
-    """Знімає кадри, доки поле не завмре (анімації та каскади завершились).
+    """Takes frames until the board settles (animations and cascades finished).
 
-    Стабільно = мало змінених пікселів у зоні поля І (якщо передано state_of)
-    однаковий розпізнаний стан на двох кадрах поспіль: блиски льоду дають шум у
-    пікселях, але не змінюють розпізнане поле, а хвіст каскаду — змінює.
-    Після тайм-ауту повертає останній кадр.
+    Stable = few changed pixels inside the board area AND (if `state_of` is given) the same
+    recognised state on two consecutive frames: ice glints add pixel noise but do not change the
+    recognised board, a cascade tail does. Returns the last frame after the timeout.
+
+    The next screenshot is taken in the background while the current one is recognised (capture
+    ~0.5 s, recognition ~0.15 s). Only frames started inside this call are used, so nothing taken
+    before a swipe can leak in; the capture still in flight on return is discarded.
     """
-    deadline = time.monotonic() + cfg.stable_timeout
-    prev = screenshot(cfg)
-    prev_key = state_of(prev) if state_of else None
-    while True:
-        cur = screenshot(cfg)
-        cur_key = state_of(cur) if state_of else None
-        quiet = frame_diff(prev, cur, cfg.board_roi) < cfg.stable_diff
-        if (quiet and cur_key == prev_key) or time.monotonic() > deadline:
-            return cur
-        prev, prev_key = cur, cur_key
+    pool = ThreadPoolExecutor(1)
+    pending = pool.submit(screenshot, cfg)
+
+    def grab():
+        nonlocal pending
+        img = pending.result()
+        pending = pool.submit(screenshot, cfg)
+        return img
+
+    try:
+        deadline = time.monotonic() + cfg.stable_timeout
+        prev = grab()
+        prev_key = state_of(prev) if state_of else None
+        while True:
+            cur = grab()
+            cur_key = state_of(cur) if state_of else None
+            quiet = frame_diff(prev, cur, cfg.board_roi) < cfg.stable_diff
+            if (quiet and cur_key == prev_key) or time.monotonic() > deadline:
+                return cur
+            prev, prev_key = cur, cur_key
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
