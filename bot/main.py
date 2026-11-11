@@ -18,7 +18,7 @@ from .config import ROOT, load_config
 from .device import screenshot, swipe, wait_stable
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
-from .screen import classify_screen
+from .screen import classify_screen, is_timed
 from .solver import best_move
 
 
@@ -28,6 +28,8 @@ def main() -> None:
     ap.add_argument("--target", default="", help="ціль рівня через кому: red,yellow,green,blue,purple,ice,jelly,blocks")
     ap.add_argument("--max-moves", type=int, default=0, help="зупинитися після N ходів (0 = без ліміту)")
     ap.add_argument("--depth", type=int, default=0, help="глибина перебору (за замовчуванням з конфігу)")
+    ap.add_argument("--timed-depth", type=int, default=1,
+                    help="глибина на рівнях на час (таймер іде завжди, тож думати треба швидко)")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -43,6 +45,7 @@ def main() -> None:
     moves_done = 0
     last_goal = None
     last_screen = None
+    last_timed = None
     while True:
         frame = wait_stable(cfg, state_of)
         screen = classify_screen(frame)
@@ -69,7 +72,12 @@ def main() -> None:
         if describe(goal) != last_goal:
             last_goal = describe(goal)
             print(f"Ціль: {last_goal}")
-        move = best_move(state, goal, depth, cfg.beam)
+        timed = is_timed(frame)
+        if timed != last_timed:
+            last_timed = timed
+            print("Рівень на час — шукаю хід швидко (глибина %d)." % args.timed_depth if timed
+                  else "Рівень на ходи (глибина %d)." % depth)
+        move = best_move(state, goal, args.timed_depth if timed else depth, cfg.beam)
         cv2.imwrite(str(debug / "latest.png"), draw(frame, grid, state, move))
         if move is None:
             print("Ходів немає — чекаю…")

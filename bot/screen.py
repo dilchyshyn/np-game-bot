@@ -42,3 +42,18 @@ def classify_screen(img: np.ndarray) -> str:
     if arena[0] > arena[2] + 25 and arena.max() < 150:
         return "menu"
     return "obscured" if _near(gap, PAGE) > 0.3 else "other"
+
+
+COUNTER_LABEL = (0.70, 0.130, 0.98, 0.158)   # caption above the counter in the right header panel
+
+
+def is_timed(img: np.ndarray) -> bool:
+    """Timed level: the right header panel says «Час» (a countdown) instead of «Ходів» (moves).
+    Told apart by the caption's width, no OCR: «Час» ≈ 0.065 of the screen width, «Ходів» ≈ 0.102
+    (measured on 700+ frames of both accounts)."""
+    roi = _crop(img, COUNTER_LABEL)
+    dark = (roi.max(axis=2) < 110) & (roi.max(axis=2) - roi.min(axis=2) < 40)
+    cols = np.flatnonzero(dark.sum(axis=0) >= 2)
+    if not len(cols):
+        return False
+    return bool(0.05 < (cols[-1] - cols[0] + 1) / img.shape[1] < 0.085)

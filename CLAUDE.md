@@ -83,7 +83,13 @@ Inferred from videos, checked with `tools.replay`; recheck all on the user's rec
 
 Costs (user, 2026-11-11): **every swipe spends a move, even one that matches nothing**; tapping a special spends a move too. So a wrong swipe is never free — the bot must only make moves the simulator is sure are valid.
 
-Glove boosters (three buttons under the board, limited counts, e.g. 4/5/2): the user demonstrated each one in the recordings; effects not analysed yet. Use only with `--boosters`.
+Glove boosters (three buttons under the board, limited counts, e.g. 4/5/2): counts are **per account, not per level** (0 = none left) — a scarce resource; use only with `--boosters` and only to avoid losing a level. Left glove: "Хук справа звільнить весь рядок" — clears a whole row (tutorial, level 1 of `samples/20261111_201910`). Middle/right: not analysed yet.
+
+Second account recording `samples/20261111_201910/` (levels 1–20, tutorials, light theme), user notes:
+- level 2: orange "energy" cells goal (jelly-like, "Заряджай усі клітинки енергією доставки");
+- level 3 tutorial: "more than 3 parcels → postal booster" (shown with a plus/T shape);
+- **timed levels** (e.g. level 7): header "Час 01:14" instead of "Ходів"; moves unlimited; timer runs always (also during animations) → bot must be fast (low depth, no idle waits); pieces with a "+5 ⏱" badge add 5 s;
+- white bubble-wrap tiles goal: cleared by an **adjacent** match (blocker-like, not a floor layer) — per the user, verify.
 
 Special pieces — as told by the user (2026-11-11; same family as Royal Match), verify on the videos before relying on details:
 
