@@ -2,12 +2,14 @@
 
 Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova Poshta app). Reads an Android phone screen over ADB, recognises an arbitrarily shaped board, picks a move by simulation, swipes.
 
-## Status (2026-11-10)
+## Status (2026-11-11)
 
-- Works offline on 6 iPhone YouTube videos (`samples/youtube/`, channel SLAVIC_THUNDER, levels 1, 3, 5, 9, 12, 17): board, cells, goal recognised; a move is found on every one of 230 sampled frames.
-- **Never run on the user's phone yet** — `adb devices` was empty. Recognition thresholds are therefore untested on Android.
-- **Next step is blocked on the user:** they will connect the phone and play 2–3 levels under `tools.capture --all`. Then: calibrate on those frames, run `tools.replay` on their moves, fix simulator rules from the report.
-- The user does not trust video-based tuning (their words: a quality algorithm won't come from the videos). Don't spend more effort tuning on YouTube videos; use them only as a smoke test.
+- Phone connected: Xiaomi `2311DRK48G`, 1220×2712, Android 16. `adb exec-out screencap -p` takes 0.5–1.6 s per frame (raw is slower).
+- User recordings (not committed): `samples/20261111_151737/` (levels 22 cages + `drop` goal, 23 ice) and `samples/20261111_152225/` (level 24 ×3 attempts jelly, 25 jelly + cages, 26 pink blocks + jelly); each has PNG frames and `video/*.mp4` (screenrecord chunks, ~18 min total).
+- Recognition calibrated on those frames (grid, goal, ice, cages, jelly, pink blocks, NP item); reference frames `tests/data/a_level2{2,3,4,6}.png`. The 6 iPhone YouTube videos remain only as a smoke test (the user does not trust video-based tuning).
+- **Android build differs from the iPhone videos:** light page background; the board is the area inside a thin red outline, holes look exactly like empty cells (see `grid._inside_outline`, `grid._drop_holes`).
+- **Next:** plan steps 3+ in `~/.claude/plans/elegant-finding-leaf.md` — screen/overlay detection (menu, win, loss, notification banner), `tools.replay` on the user's videos to fix simulator rules, digits, special types, then `--dry-run` on the phone.
+- Bot has still never swiped on the phone. Ask the user to enable Do Not Disturb and disable Telegram chat bubbles before any phone run (banners cover the goal/moves header).
 
 ## Language
 
@@ -28,7 +30,7 @@ Game attempts and per-level moves are limited. **Never run live swipes to test s
 ## Commands
 
 ```bash
-.venv/bin/python -m pytest -q                          # all tests (27)
+.venv/bin/python -m pytest -q                          # all tests (31)
 .venv/bin/python -m pyflakes bot tools tests           # lint
 .venv/bin/python -m tools.capture --all                # record frames while a human plays → samples/<timestamp>/
 .venv/bin/python -m tools.overlay samples/**/*.png     # recognition + chosen move drawn → debug/
@@ -44,9 +46,9 @@ Environment: Fedora/Wayland, Python 3.15 in `.venv` (deps: opencv-python-headles
 `device.wait_stable` → `grid.detect_grid` → `classify.classify_cells` → `goal.read_goal` → `solver.best_move` → `device.swipe`
 
 - `bot/device.py` — ADB screencap/swipe. Stability = few changed pixels inside `board_roi` **and** identical recognised state on two consecutive frames (ice glints add pixel noise; cascade tails change state; the mascot above the board animates constantly).
-- `bot/grid.py` — lattice pitch/phase from saturated piece blobs (jelly hue 6–17 masked out — it glues blobs), then every lattice node in `board_roi` tested for "not background". Pitch differs per level; boards can be several islands — don't filter nodes by connectivity.
+- `bot/grid.py` — lattice pitch/phase from saturated piece blobs (jelly hue 6–17 masked out — it glues blobs), then every lattice node in `board_roi` tested for "not background" (dark theme) or "inside the outline and not an enclosed hole" (light theme, `Grid.light`). Pitch differs per level; boards can be several islands — don't filter nodes by connectivity.
 - `bot/classify.py` — hue features: cell centre = content, cell rim = layers (ice, cage, jelly). Hue bands documented at top of file.
-- `bot/goal.py` — goal from icons in the «Цілі» panel by hue (no OCR): colours, `ice`, `jelly`.
+- `bot/goal.py` — goal from icons in the «Цілі» panel by hue (no OCR): colours, `ice`, `jelly`, `drop` (NP-logo item must reach the bottom; solver cell type `ITEM`, collection rule is an assumption). The periwinkle counter badge is masked out; a green check replaces the icon when a goal is done.
 - `bot/solver.py` — `State` (`t` content, `ov` layers, `hp` blocker strength, `jelly`), `simulate`/`resolve`/`gravity`, beam search `best_move(depth=3, beam=8)` (≤0.5 s), scoring `Events.value(goal)`. Rule switches: `LOCKING`, `SQUARES`.
 - `bot/main.py` — loop; if the state is unchanged after a swipe the move goes into `rejected`; stops after 5 rejections.
 - `tools/replay.py` — finds the human move between stable states, compares simulated vs. real board on known cells, lists top mismatches.
