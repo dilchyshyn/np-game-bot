@@ -20,6 +20,7 @@ class Grid:
     oy: float
     pitch: float                # крок сітки, px (клітинки квадратні)
     present: list[list[bool]]   # чи є у вузлі щось, крім фону
+    light: bool = False         # light page background (Android build): board = inside the outline
 
     @property
     def rows(self) -> int:
@@ -64,6 +65,21 @@ def _fit_lattice(pts: np.ndarray, pitch: float) -> tuple[float, float, float]:
     return ox, oy, pitch
 
 
+LIGHT_BG = 150      # min BGR channel of the page background to call it "light"
+BG_TOL = 16         # max channel distance from the background colour to still be background
+
+
+def _inside_outline(bgr: np.ndarray, bg: np.ndarray) -> np.ndarray:
+    """Light theme: the board is a region enclosed by a thin red outline; cells inside and the
+    page outside have the same colour. Background pixels connected to the ROI border are outside;
+    everything else (pieces, outline, enclosed background) is inside."""
+    bglike = (np.abs(bgr.astype(np.int16) - bg.astype(np.int16)).max(axis=2) < BG_TOL).astype(np.uint8)
+    _, labels = cv2.connectedComponents(bglike, connectivity=4)
+    edge = np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])
+    outer = np.unique(edge[edge > 0])
+    return (~(np.isin(labels, outer) & (bglike > 0))).astype(np.uint8)
+
+
 def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
     """Повертає Grid або None, якщо на кадрі немає ігрового поля."""
     x0, y0, x1, y1 = _roi(img, cfg.board_roi)
@@ -94,7 +110,10 @@ def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
 
     # --- 2. які вузли решітки належать полю ---
     h, w = hsv.shape[:2]
-    notbg = (hsv[:, :, 2] > cfg.bg_v_max).astype(np.uint8)
+    bgr = img[y0:y1, x0:x1]
+    bg = np.median(np.concatenate([bgr[:, :6].reshape(-1, 3), bgr[:, -6:].reshape(-1, 3)]), axis=0)
+    light = bool(bg.min() > LIGHT_BG)
+    notbg = _inside_outline(bgr, bg) if light else (hsv[:, :, 2] > cfg.bg_v_max).astype(np.uint8)
     half = int(pitch * 0.3)
     c_lo = int(np.ceil((pitch / 2 - ox) / pitch)); c_hi = int(np.floor((w - pitch / 2 - ox) / pitch))
     r_lo = int(np.ceil((pitch / 2 - oy) / pitch)); r_hi = int(np.floor((h - pitch / 2 - oy) / pitch))
@@ -110,4 +129,4 @@ def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
     rs = [r for r, _ in occ]; cs = [c for _, c in occ]
     r0, c0 = min(rs), min(cs)
     present = [[(r, c) in occ for c in range(c0, max(cs) + 1)] for r in range(r0, max(rs) + 1)]
-    return Grid(ox=x0 + ox + c0 * pitch, oy=y0 + oy + r0 * pitch, pitch=pitch, present=present)
+    return Grid(ox=x0 + ox + c0 * pitch, oy=y0 + oy + r0 * pitch, pitch=pitch, present=present, light=light)

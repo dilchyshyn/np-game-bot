@@ -30,6 +30,7 @@ class Feat:
         sat = px[(px[:, 1] > cfg.s_min) & (px[:, 2] > cfg.v_min)]
         self.hist = np.bincount(sat[:, 0], minlength=180)
         self.white = float(((px[:, 1] < 60) & (px[:, 2] > 150)).mean()) if len(px) else 0.0
+        self.blank = float(((px[:, 1] < 30) & (px[:, 2] > 220)).mean()) if len(px) else 0.0
         self.dark = float((px[:, 2] < cfg.bg_v_max).mean()) if len(px) else 1.0
 
     def frac(self, bands) -> float:
@@ -45,12 +46,15 @@ def cell_feats(hsv: np.ndarray, cx: int, cy: int, pitch: float, cfg: Config) -> 
     return Feat(center, cfg), Feat(full[m], cfg)
 
 
-def classify_patch(cen: Feat, ring: Feat) -> tuple[int | None, int, bool, int, bool]:
+def classify_patch(cen: Feat, ring: Feat, light: bool = False) -> tuple[int | None, int, bool, int, bool]:
     """→ (вміст, шари, желе, міцність блокера, чи це брила льоду)."""
     cage = ring.frac(CAGE_H) > 0.30
     ice = ring.frac(ICE_RING) > 0.15
     jelly = ring.frac(JELLY) > 0.25
-    if cen.dark > 0.8:
+    if light:
+        if cen.blank > 0.85:                                  # bare page colour inside the outline
+            return EMPTY, 0, False, 0, False
+    elif cen.dark > 0.8:
         return OUT, 0, False, 0, False
     if cen.frac(JELLY) > 0.6:
         return EMPTY, 0, True, 0, False
@@ -80,7 +84,8 @@ def classify_cells(img: np.ndarray, grid: Grid, cfg: Config) -> State:
             if not grid.present[r][c]:
                 continue
             cx, cy = grid.center(r, c)
-            t[r][c], ov[r][c], jelly[r][c], hp[r][c], ib = classify_patch(*cell_feats(hsv, cx, cy, grid.pitch, cfg))
+            t[r][c], ov[r][c], jelly[r][c], hp[r][c], ib = classify_patch(
+                *cell_feats(hsv, cx, cy, grid.pitch, cfg), grid.light)
             if ib:
                 iceblocks.add((r, c))
     return State(t, ov, hp, jelly, iceblocks)
