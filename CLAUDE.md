@@ -2,14 +2,31 @@
 
 Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova Poshta app). Reads an Android phone screen over ADB, recognises an arbitrarily shaped board, picks a move by simulation, swipes.
 
-## Status (2026-11-11)
+## Status (2026-11-11, end of session 2)
 
 - Phone connected: Xiaomi `2311DRK48G`, 1220×2712, Android 16. `adb exec-out screencap -p` takes 0.5–1.6 s per frame (raw is slower).
-- User recordings (not committed): `samples/20261111_151737/` (levels 22 cages + `drop` goal, 23 ice) and `samples/20261111_152225/` (level 24 ×3 attempts jelly, 25 jelly + cages, 26 pink blocks + jelly); each has PNG frames and `video/*.mp4` (screenrecord chunks, ~18 min total).
-- Recognition calibrated on those frames (grid, goal, ice, cages, jelly, pink blocks, NP item); reference frames `tests/data/a_level2{2,3,4,6}.png`. The 6 iPhone YouTube videos remain only as a smoke test (the user does not trust video-based tuning).
-- **Android build differs from the iPhone videos:** light page background; the board is the area inside a thin red outline, holes look exactly like empty cells (see `grid._inside_outline`, `grid._drop_holes`).
-- **Next:** plan steps 3+ in `~/.claude/plans/elegant-finding-leaf.md` — screen/overlay detection (menu, win, loss, notification banner), `tools.replay` on the user's videos to fix simulator rules, digits, special types, then `--dry-run` on the phone.
+- User recordings (not committed): `samples/20261111_151737/` (levels 22 cages + `drop` goal, 23 ice) and `samples/20261111_152225/` (level 24 ×3 attempts jelly, 25 jelly + cages, 26 pink blocks + jelly, lost); each has PNG frames and `video/*.mp4`. Gloves/boosters are used somewhere in these videos (user: "I showed what each glove does").
+- Done this session: Android recognition (grid by red outline, enclosed holes, ice, pink blocks, NP item, goal incl. `drop`), `bot/screen.py` (game/obscured/popup/menu), typed specials + effects + combos + tap moves in the solver, video colour fix, stop on unchanged board. 42 tests.
+- **In progress:** `tools.replay` extracts stable frames of each video into `<video>.stable/` (slow: ~1 frame/s per process, 4 in parallel; `*.stable.tmp` = unfinished, delete and rerun if killed). Baseline before typed specials: 128/191 human moves explained.
+- **Next (in order):**
+  1. Finish replay on all 7 videos; check switches `ROCKET_ALONG`, `BLAST_JELLY`, `BLAST_KEEPS_CAGED`, `SQUARES` by explained-move counts; numbers into commit messages.
+  2. Top-row cells under cages get refilled in reality, simulator leaves them empty — look at `gravity`.
+  3. Find glove booster uses in the videos (counts under the board drop 4/5/2 → …), describe effects, model them, use only with `--boosters`.
+  4. Digits (moves left, goal counter) from templates cut out of recorded frames.
+  5. `--dry-run` on the phone while the user plays.
 - Bot has still never swiped on the phone. Ask the user to enable Do Not Disturb and disable Telegram chat bubbles before any phone run (banners cover the goal/moves header).
+
+### Recording a human session
+
+Run both in the background, user plays, then stop:
+
+```bash
+.venv/bin/python -u -m tools.capture --all                     # PNG frames → samples/<ts>/
+# video: loop `adb shell screenrecord --time-limit 175 --bit-rate 12000000 /sdcard/npgame_NN.mp4`
+# stop video:   adb shell 'for p in $(pidof screenrecord); do kill -2 $p; done'   (plain pkill → "Operation not permitted": it matches com.miui.screenrecorder)
+# stop capture: kill -INT <pid>   — never `pkill -f "tools.capture"` from a shell whose own command line contains that string (kills itself)
+# then adb pull /sdcard/npgame_*.mp4 samples/<ts>/video/ and adb shell rm them
+```
 
 ## Language
 
@@ -78,7 +95,7 @@ Special pieces — as told by the user (2026-11-11; same family as Royal Match),
 - combos: bomb+bomb ≈ 5×5; propeller+propeller = two propellers, each splitting as usual; ball+ball presumably clears the board. Other combos assumed as in Royal Match (rocket+rocket = row+column, rocket+bomb = 3 rows + 3 columns, propeller carries a rocket/bomb, ball+X turns a colour into X).
 - creation shapes not confirmed by the user: assumed line 4 → rocket, 2×2 → propeller, L/T → bomb, line 5 → ball.
 
-Known gaps: special piece type not distinguished (activation scored by constant `V_ACTIVATE`) — the main source of unexplained replay transitions; boosters unused; goal counters and remaining moves not read.
+Known gaps: propeller targets and propeller/ball combos are only scored, not simulated cell by cell; special creation shapes and blast-vs-jelly/cage behaviour unverified; boosters unused; goal counters and remaining moves not read.
 
 How to test a rule hypothesis: add/flip a switch in `solver.py`, run `tools.replay` with both values (a small script that sets the module constant and calls `tools.replay.replay`), keep the one that explains more transitions; put the numbers in the commit message.
 
