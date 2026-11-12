@@ -20,7 +20,7 @@ from bot.device import swipe, wait_stable
 from bot.goal import read_goal
 from bot.grid import detect_grid
 from bot.screen import classify_screen
-from bot.solver import best_glove, glove_options, goal_units, reconcile_jelly
+from bot.solver import best_glove, glove_options, goal_units, reconcile_ice, reconcile_jelly
 from tools.overlay import draw_glove
 
 
@@ -42,6 +42,7 @@ def main() -> None:
     state = classify_cells(frame, grid, cfg)
     goal = read_goal(frame, cfg)
     reconcile_jelly(state, goal)
+    reconcile_ice(state, goal)
     counts = read_counts(frame)
     n = counts.get(args.glove)
     print(f"Рукавиці: {counts}; ціль: {goal.left}")

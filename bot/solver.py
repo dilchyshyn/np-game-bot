@@ -458,6 +458,33 @@ def reconcile_jelly(s: State, g: "Goal") -> int:
     return n
 
 
+def reconcile_ice(s: State, g: "Goal") -> int:
+    """Blockers (white tiles, stone, crates' blocks) hide the ice under them. If the visible ice
+    (hits: thick = 2) is less than the goal badge, the rest is under blockers; when there are no
+    more blockers than missing units, each of them hides ice (2026-11-12 live loss: badge 3, 2 iced
+    cells visible + 1 white tile in the same column; the bot thought an uppercut gives only 2 and
+    let the level go). With more blockers than missing units nothing is marked (no false "wins").
+    The ice is put on the blocker cell as an ordinary ICE layer: blasts and matches skip a cell's ice
+    while the blocker stands, so it needs its own hit afterwards (video of that loss: a propeller
+    broke the white tile and the ice under it stayed). Returns how many blockers were marked."""
+    left = g.left.get("ice") if g.ice else None
+    if not left:
+        return 0
+    seen = len(s.iceblocks)
+    for r in range(s.R):
+        for c in range(s.C):
+            if s.t[r][c] is not None and s.ov[r][c] & ICE:
+                seen += 2 if s.ov[r][c] & ICE2 else 1
+    missing = left - seen
+    blocks = [(r, c) for r in range(s.R) for c in range(s.C)
+              if s.t[r][c] == BLOCK and (r, c) not in s.iceblocks and not s.ov[r][c] & ICE]
+    if missing <= 0 or not blocks or len(blocks) > missing:
+        return 0
+    for r, c in blocks:
+        s.ov[r][c] |= ICE
+    return len(blocks)
+
+
 def _crack_ice(s: State, r: int, c: int, ev: "Events") -> None:
     """One hit on the ice of a cell: thick ice cracks (stays as 1-hit ice), thin ice goes. Each hit
     is one unit of the ice goal."""
@@ -474,7 +501,7 @@ def _blast(s: State, cells, ev: Events, jelly: bool, chain: list) -> None:
         if jelly and BLAST_JELLY and not s.jelly[r][c] and v != BLOCK:
             s.jelly[r][c] = True
             ev.jelly += 1
-        if s.ov[r][c] & ICE and not s.ov[r][c] & CAGE:
+        if s.ov[r][c] & ICE and not s.ov[r][c] & CAGE and v != BLOCK:   # a blocker shields its ice
             _crack_ice(s, r, c, ev)
         if v == CONE:
             s.t[r][c] = EMPTY

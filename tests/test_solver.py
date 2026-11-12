@@ -429,3 +429,26 @@ def test_thick_ice_cracks_first_and_a_crate_shields_the_ice():
     assert after.ov[0][0] == ICE                  # thick ice cracked, not gone
     assert after.ov[0][1] == ICE | ICE2           # the crate took the hit, ice untouched
     assert ev.ice == 1
+
+
+def test_ice_hidden_under_tile():
+    """Live loss 2026-11-12: badge 3, two iced cells visible, the third under a white tile. With the
+    hidden ice known, a jab on the tile + the last move win; without it the bot saw no rescue."""
+    import cv2
+    from pathlib import Path
+    from bot.boosters import read_counts
+    from bot.classify import classify_cells
+    from bot.config import load_config
+    from bot.digits import read_counter
+    from bot.goal import read_goal
+    from bot.grid import detect_grid
+    from bot.solver import ICE, glove_plan, reconcile_ice
+    cfg = load_config()
+    im = cv2.imread(str(Path(__file__).parent / "data" / "ice_under_tile.png"))
+    g = detect_grid(im, cfg)
+    st, goal = classify_cells(im, g, cfg), read_goal(im, cfg)
+    assert goal.left == {"ice": 3}
+    assert reconcile_ice(st, goal) == 1 and st.ov[4][8] & ICE
+    plan = glove_plan(st, goal, {k: v or 0 for k, v in read_counts(im).items()},
+                      moves_left=read_counter(im, False), width=6)
+    assert plan, "gloves + the last move should win"

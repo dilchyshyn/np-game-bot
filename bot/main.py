@@ -26,7 +26,7 @@ from .digits import read_counter
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
 from .screen import classify_screen, is_timed, play_button, win_button
-from .solver import best_glove, best_move, reconcile_jelly, glove_plan, goal_units, mc_best_move, untyped_special_moves
+from .solver import best_glove, best_move, reconcile_ice, reconcile_jelly, glove_plan, goal_units, mc_best_move, untyped_special_moves
 
 
 def main() -> None:
@@ -102,6 +102,7 @@ def main() -> None:
     last_goal = None
     last_screen = None
     last_timed = None
+    last_hidden = 0
     levels_won, seen_win, want_play = 0, False, False     # --auto-next
     waits = 0                  # diagnostic frames kept for unsettled boards / non-level screens
     settled = None             # the stable frame seen right after our own move: reused, not waited for again
@@ -178,6 +179,10 @@ def main() -> None:
             cv2.imwrite(str(run / f"{step:04d}.png"), frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
         goal = fixed_goal or read_goal(frame, cfg)
         reconcile_jelly(state, goal)            # jelly hidden under crates, judged by the badge count
+        hidden = reconcile_ice(state, goal)     # ice hidden under blockers, judged by the badge count
+        if hidden and hidden != last_hidden:
+            say(f"Лід під блоками: {hidden} (видимого менше, ніж на значку цілі) — враховую.")
+        last_hidden = hidden
         goal_s = describe(goal) + (f"  (лишилось: {', '.join(f'{k} {v}' for k, v in goal.left.items())})"
                                    if goal.left else "") + (f"  (виконано: {', '.join(sorted(goal.done))})"
                                                             if goal.done else "")
