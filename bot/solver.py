@@ -774,7 +774,9 @@ def ranked_moves(s: State, goal: Goal | None = None, depth: int = 2, beam: int =
         if m.wins:
             m.value = m.score = m.value + V_WIN
     moves.sort(key=lambda m: m.value, reverse=True)
-    if depth > 1:
+    # a move that finishes the level right now is the best move: no deeper search (user, 2026-11-12:
+    # "think less at the end"; the search below never looks past a winning move anyway)
+    if depth > 1 and not moves[0].wins:
         for m in moves[:beam]:
             if m.wins:
                 continue

@@ -158,8 +158,12 @@ def main() -> None:
         state.flow = flow
         # a wrong swap costs a move: skip cells that are "some special" of unknown type (maybe a misread)
         exclude = frozenset() if args.untyped_specials else untyped_special_moves(state)
+        d = timed_depth if timed else depth
+        # nearly done with moves to spare: 2 moves of look-ahead are enough and ~5x faster
+        if not timed and left is not None and left >= 6 and goal.counted() and 0 < sum(goal.left.values()) <= 3:
+            d = min(d, 2)
         if timed or mc_budget <= 0:     # timed levels: the clock runs while the bot thinks
-            move = best_move(state, goal, timed_depth if timed else depth, cfg.beam, exclude,
+            move = best_move(state, goal, d, cfg.beam, exclude,
                              moves_left=None if timed else left)
         else:
             move = mc_best_move(state, goal, depth, cfg.beam, exclude, moves_left=left,
