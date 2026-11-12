@@ -352,7 +352,9 @@ def _gravity_flow(s: State) -> None:
     succ, preds, order, _ = _flow_maps(s)
     t = s.t
     moved = True
-    while moved:
+    passes = 0
+    while moved and passes < 4 * s.R * s.C:          # cap: see gravity()
+        passes += 1
         moved = False
         for e in order:
             if t[e[0]][e[1]] != EMPTY:
@@ -391,7 +393,11 @@ def gravity(s: State) -> None:
     stop = WALL_BLOCKS_FALL and bool(s.walls)
     feeds = {e: x for x, e in s.portals.items()}          # entry cell -> exit cell
     moved = True
-    while moved:
+    passes = 0
+    # a hard cap: on 2026-11-12 the bot hung for minutes inside this loop on a portal level (state not
+    # saved, not reproduced); a board settles in at most R*C passes, anything longer is a cycle
+    while moved and passes < 4 * s.R * s.C:
+        passes += 1
         moved = False
         for c in range(s.C):
             for r in range(s.R - 1, -1, -1):
@@ -659,7 +665,7 @@ def _run_chain(s: State, ev: Events, chain: list) -> None:
 def resolve(s: State, ev: Events, origin: tuple[Cell, Cell] | None = None) -> None:
     """Знімає всі збіги, застосовує падіння та каскади, накопичує події в ev."""
     first = True
-    while True:
+    for _ in range(60):                     # cap on cascade rounds (see gravity(): one hang, cause unknown)
         groups = find_groups(s)
         if not groups:
             gravity(s)
