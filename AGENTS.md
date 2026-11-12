@@ -1,0 +1,37 @@
+# AGENTS.md
+
+Notes for coding agents (Cursor, Codex, Claude Code and others) working in this repository.
+
+## Where to look
+
+- **`README.md`**: installation and usage (phone setup, `adb`, `ffmpeg`, Python 3.11+, hint mode,
+  live mode). To set the project up for a user, follow it step by step.
+- **`CLAUDE.md`**: the developer handbook. Read it before changing code: architecture (pipeline
+  `grid → classify → goal → solver → main`), simulator rules and how each was confirmed,
+  calibration, current status and next steps.
+
+## Quick commands
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m pytest -q                       # all tests, no phone needed
+.venv/bin/python -m pyflakes bot tools tests        # lint (pip install pyflakes)
+adb devices                                         # the phone must show as "device"
+.venv/bin/python -m bot.main --dry-run --boosters   # hint mode: debug/latest.png
+```
+
+On Windows use `.venv\Scripts\python` instead of `.venv/bin/python`.
+
+## Rules
+
+- **Never make live moves to test something.** Game attempts and moves are limited and a lost
+  level is gone. Test offline on saved frames (`tests/data/`, `debug/run_*/`) and on the phone
+  only with `--dry-run`. Live mode (`--max-moves N`) only when the user explicitly asks for it,
+  starting with `--max-moves 1`.
+- Run `pytest -q` before every commit and commit only if it passes.
+- After any change to recognition (`bot/grid.py`, `bot/classify.py`), run `tests/test_vision.py`.
+  To fix a misread board, add the frame to `tests/data/` with a test.
+- Calibrated on a 1220×2712 Xiaomi. On another phone, check recognition on that phone's frames
+  first (`python -m tools.overlay <frames>` draws what the bot sees into `debug/`).
+- `samples/`, `debug/` and `config.toml` are not committed.
+- The bot's console output is in Ukrainian; code, comments and docs are in English.

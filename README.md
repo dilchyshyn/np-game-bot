@@ -1,49 +1,51 @@
-# Бот-підказувач для гри «Грай як чемпіон» (Нова пошта)
+# Hint bot for the "Грай як чемпіон" game (Nova Poshta app)
 
-Програма дивиться на екран Android-телефона через USB-кабель, розпізнає ігрове поле
-(фішки, лід, желе, клітки, блоки, спецфішки) і підказує найкращий хід: малює стрілку
-на картинці. Ходиш ти сам.
+The program watches the screen of an Android phone over a USB cable. It recognises the game
+board (pieces, ice, jelly, cages, blockers, special pieces) and suggests the best move by drawing
+an arrow on a picture. You make the move yourself.
 
-Є й режим, у якому бот ходить сам, але він **ще не перевірений** (див. нижче).
+The bot can also make the moves itself, but that mode is **not tested yet** (see below).
 
-## Перш ніж почати
+The bot's console messages are in Ukrainian; this README explains what they mean.
 
-- **Добре перевірено лише режим підказок.** Бот може помилятися на нових типах рівнів.
-  Якщо підказка виглядає дивно, не роби її.
-- **Кількість спроб і ходів у грі обмежена.** Програний рівень не повернеш.
-- **Рукавиці (хук, джеб, аперкот) рахуються на весь акаунт.** Бот радить їх лише тоді,
-  коли без них не обійтися.
-- **Чи дозволяють правила акції сторонні програми, ми не перевіряли.** Користуєшся на свій ризик.
-- **Налаштовано під Xiaomi 2311DRK48G (1220×2712).** На телефоні з іншим екраном
-  розпізнавання може працювати гірше.
+## Before you start
 
-## Що потрібно
+- **Only the hint mode is well tested.** The bot can be wrong on new kinds of levels. If a hint
+  looks odd, don't play it.
+- **Attempts and moves in the game are limited.** A lost level cannot be replayed.
+- **Gloves (hook, jab, uppercut) are counted per account.** The bot suggests them only when they
+  are really needed.
+- **We have not checked whether the promo rules allow third-party tools.** Use at your own risk.
+- **Tuned for a Xiaomi 2311DRK48G (1220×2712 screen).** On a phone with a different screen,
+  recognition may work worse.
 
-| Що | Навіщо |
+## What you need
+
+| What | Why |
 |---|---|
-| Комп'ютер з Linux (перевірено на Fedora) або Windows (не перевірено) | тут працює бот |
-| Android-телефон з грою (у застосунку Нова пошта) | |
-| USB-кабель, що передає дані (не лише заряджає) | зв'язок з телефоном |
-| Python 3.11 або новіший | мова, якою написано бота |
-| `adb` (Android platform-tools) | бот бачить екран і натискає через нього |
-| `ffmpeg` | обробка відео з телефона |
-| `git` | щоб завантажити репозиторій |
+| A computer with Linux (tested on Fedora) or Windows (not tested) | the bot runs here |
+| An Android phone with the game (inside the Nova Poshta app) | |
+| A USB cable that carries data (not a charge-only cable) | connection to the phone |
+| Python 3.11 or newer | the bot is written in Python |
+| `adb` (Android platform-tools) | lets the bot see the screen and tap |
+| `ffmpeg` | decodes video from the phone |
+| `git` | to download the repository |
 
-## Встановлення
+## Installation
 
-### 1. Підготуй телефон
+### 1. Prepare the phone
 
-1. **Увімкни режим розробника.** Налаштування → Про телефон → 7 разів натисни
-   «Версія MIUI» / «Номер збірки».
-2. **Увімкни налагодження по USB.** Налаштування → Додаткові налаштування → Для
-   розробників → **Налагодження по USB**.
-3. **Тільки для живого режиму на Xiaomi:** там же увімкни ще
-   **«Налагодження по USB (налаштування безпеки)»**, інакше бот не зможе натискати на екран.
-   Для підказок це не потрібно.
-4. **Підключи телефон кабелем.** На екрані з'явиться запит «Дозволити налагодження
-   по USB?», натисни «Дозволити» (можна поставити галочку «Завжди»).
+1. **Turn on developer mode.** Settings → About phone → tap "MIUI version" / "Build number"
+   7 times.
+2. **Turn on USB debugging.** Settings → Additional settings → Developer options →
+   **USB debugging**.
+3. **Live mode on Xiaomi only:** in the same place also turn on
+   **"USB debugging (Security settings)"**, otherwise the bot cannot tap the screen.
+   Hint mode does not need it.
+4. **Connect the phone with the cable.** The phone asks "Allow USB debugging?". Tap "Allow"
+   (you can tick "Always allow").
 
-### 2. Встанови програми на комп'ютер
+### 2. Install the tools on the computer
 
 **Linux (Fedora):**
 
@@ -57,26 +59,26 @@ sudo dnf install python3 android-tools ffmpeg git
 sudo apt install python3 python3-venv adb ffmpeg git
 ```
 
-**Windows** (не перевіряли, але має працювати):
+**Windows** (not tested, should work):
 
-1. **Python 3.11+** з <https://www.python.org/downloads/>. Під час встановлення
-   постав галочку **«Add Python to PATH»**.
-2. **Git** з <https://git-scm.com/download/win>.
-3. **adb:** завантаж «SDK Platform-Tools for Windows» з
-   <https://developer.android.com/tools/releases/platform-tools>, розпакуй, наприклад,
-   у `C:\platform-tools` і додай цю папку в змінну середовища `PATH`.
-4. **ffmpeg** з <https://www.gyan.dev/ffmpeg/builds/> («release essentials»).
-   Розпакуй і додай папку `bin` у `PATH`.
+1. **Python 3.11+** from <https://www.python.org/downloads/>. During setup tick
+   **"Add Python to PATH"**.
+2. **Git** from <https://git-scm.com/download/win>.
+3. **adb:** download "SDK Platform-Tools for Windows" from
+   <https://developer.android.com/tools/releases/platform-tools>, unzip it, for example to
+   `C:\platform-tools`, and add that folder to the `PATH` environment variable.
+4. **ffmpeg** from <https://www.gyan.dev/ffmpeg/builds/> ("release essentials"). Unzip it and add
+   its `bin` folder to `PATH`.
 
-Перевір, що все встановилось: кожна з цих команд має вивести версію, а не помилку.
+Check that everything is installed: each command below should print a version, not an error.
 
 ```bash
-python3 --version     # у Windows: python --version
+python3 --version     # on Windows: python --version
 adb version
 ffmpeg -version
 ```
 
-### 3. Завантаж бота й встанови залежності
+### 3. Download the bot and install its dependencies
 
 ```bash
 git clone https://github.com/dilchyshyn/np-game-bot.git
@@ -96,103 +98,103 @@ Windows:
 .venv\Scripts\pip install -r requirements.txt
 ```
 
-> Репозиторій приватний: щоб `git clone` спрацював, власник має додати тебе в
-> учасники на GitHub (Settings → Collaborators).
+> The repository is private. For `git clone` to work, the owner has to add you as a
+> collaborator on GitHub (Settings → Collaborators).
 
-### 4. Перевір, що все працює
+### 4. Check that it works
 
 ```bash
 adb devices
 ```
 
-Має з'явитися рядок на кшталт `DMOBBYNBM7V8SGQS	device`. Якщо там `unauthorized`,
-подивись на телефон і натисни «Дозволити».
+You should see a line like `DMOBBYNBM7V8SGQS	device`. If it says `unauthorized`, look at the
+phone and tap "Allow".
 
-Перевір, що бот правильно встановився (на комп'ютері, без телефона):
+Check that the bot is installed correctly (on the computer, no phone needed):
 
 ```bash
 .venv/bin/python -m pytest -q            # Windows: .venv\Scripts\python -m pytest -q
 ```
 
-Має закінчитися словами `passed`, без `failed`.
+It should end with `passed` and no `failed`.
 
-## Як користуватись
+## How to use it
 
-### Режим підказок (основний)
+### Hint mode (the main one)
 
-1. Відкрий на телефоні гру і зайди в рівень.
-2. На комп'ютері, в папці бота, запусти:
+1. Open the game on the phone and start a level.
+2. On the computer, in the bot's folder, run:
 
    ```bash
    .venv/bin/python -m bot.main --dry-run --boosters
    ```
 
-   (у Windows: `.venv\Scripts\python -m bot.main --dry-run --boosters`)
-3. Відкрий картинку **`debug/latest.png`**: на ній підказка. Після кожного твого ходу вона
-   оновлюється. Якщо переглядач не оновлює її сам, відкрий заново.
-4. Щоб зупинити бота, натисни **Ctrl+C** у терміналі.
+   (on Windows: `.venv\Scripts\python -m bot.main --dry-run --boosters`)
+3. Open the picture **`debug/latest.png`**: it shows the hint and is updated after each of your
+   moves. If your image viewer does not refresh it, open it again.
+4. To stop the bot, press **Ctrl+C** in the terminal.
 
-**Як читати підказку на картинці:**
+**Reading the hint picture:**
 
-- **Червона стрілка** означає провести пальцем від хвоста стрілки до вістря
-  (поміняти дві фішки місцями).
-- **Червоне коло** означає тапнути спецфішку (ракету, бомбу тощо).
-- **Жовте коло на кнопці рукавиці і жовта стрілка до клітинки** означають натиснути цю
-  рукавицю, потім цю клітинку. Жовтою рамкою виділено те, що вона виб'є.
+- **Red arrow:** swipe from the tail of the arrow to its head (swap the two pieces).
+- **Red circle:** tap that special piece (rocket, bomb and so on).
+- **Yellow ring on a glove button and a yellow arrow to a cell:** tap that glove, then that cell.
+  The yellow frames show what it will clear.
 
-У терміналі бот пише той самий хід текстом, наприклад `Хід 5: (3, 2) → (3, 3)`.
-Перше число — рядок, друге — стовпчик, рахунок з нуля від лівого верхнього кута поля.
+The terminal shows the same move as text, for example `Хід 5: (3, 2) → (3, 3)` ("Move 5").
+The first number is the row, the second the column, both counted from zero from the top-left
+corner of the board.
 
-Без `--boosters` бот рукавиці не радить взагалі.
+Without `--boosters` the bot never suggests gloves.
 
-### Живий режим (бот ходить сам): ще не перевірений!
+### Live mode (the bot moves by itself): not tested yet!
 
 ```bash
 .venv/bin/python -m bot.main --max-moves 1 --boosters
 ```
 
-`--max-moves 1` означає зробити лише 1 хід і зупинитися. Збільшуй поступово
-(1 → 3 → 10) і дивись на екран. Якщо рівень програно, бот зупиняється і нову спробу
-не починає. Між рівнями він не натискає «Далі», наступний рівень відкриваєш сам.
+`--max-moves 1` means: make one move and stop. Raise it step by step (1 → 3 → 10) and keep an eye
+on the screen. If a level is lost, the bot stops and never starts a new attempt. Between levels it
+does not tap "Next"; you open the next level yourself.
 
-### Корисні ключі
+### Useful options
 
-| Ключ | Що робить |
+| Option | What it does |
 |---|---|
-| `--dry-run` | лише підказки, бот нічого не натискає |
-| `--boosters` | дозволити підказки з рукавицями |
-| `--boost-stuck 3` | радити рукавицю, якщо стільки підказок поспіль не просувають ціль (0 = лише в кінці рівня) |
-| `--max-moves N` | у живому режимі зупинитися після N ходів |
-| `--depth 3` | на скільки ходів уперед думати (більше — повільніше) |
-| `--target red,ice` | задати ціль рівня вручну, якщо бот читає її неправильно |
-| `--no-flow` | не шукати рівні, де фішки течуть убік |
-| `--no-log` | не зберігати кадри в `debug/run_<час>/` |
+| `--dry-run` | hints only, the bot taps nothing |
+| `--boosters` | allow glove hints |
+| `--boost-stuck 3` | suggest a glove if this many hints in a row make no progress on the goal (0 = only at the end of a level) |
+| `--max-moves N` | live mode: stop after N moves |
+| `--depth 3` | how many moves ahead to think (more = slower) |
+| `--target red,ice` | set the level goal by hand if the bot reads it wrong |
+| `--no-flow` | don't look for levels where pieces flow sideways |
+| `--no-log` | don't save frames to `debug/run_<time>/` |
 
-Повний список: `.venv/bin/python -m bot.main --help`.
+Full list: `.venv/bin/python -m bot.main --help`.
 
-## Якщо щось не працює
+## Troubleshooting
 
-- **`adb devices` порожній:** спробуй інший кабель чи порт, перевір налагодження по USB,
-  перепідключи. Linux: `adb kill-server && adb start-server`.
-- **Бот пише «Не екран рівня — чекаю…»:** відкрий рівень і переконайся, що поверх гри
-  нічого не висить (сповіщення, чат).
-- **Бот пише «Ходів немає» або підказки дивні:** бот неправильно розпізнав поле.
-  Запиши, що за рівень, і надішли картинку з `debug/run_<час>/` (там кадр кожного рішення
-  і `log.txt`).
-- **Довгі паузи «Поле ще рухається»:** бот чекає, поки зупиняться анімації. Кілька секунд
-  — це нормально.
+- **`adb devices` shows nothing:** try another cable or port, check USB debugging, reconnect.
+  On Linux: `adb kill-server && adb start-server`.
+- **The bot keeps printing "Не екран рівня — чекаю…" ("not a level screen, waiting"):** open a
+  level and make sure nothing covers the game (a notification, a chat bubble).
+- **The bot prints "Ходів немає" ("no moves") or the hints are odd:** it misread the board.
+  Note which level it was and send the frames from `debug/run_<time>/` (a frame of every decision
+  plus `log.txt`).
+- **Long pauses with "Поле ще рухається" ("board still moving"):** the bot waits for animations to
+  finish. A few seconds is normal.
 
-## Як це влаштовано (для цікавих)
+## How it works (for the curious)
 
 ```
-екран телефона ─adb─▶ пошук сітки ─▶ розпізнавання клітинок ─▶ ціль рівня ─▶ симуляція ходів ─▶ підказка / свайп
+phone screen ─adb─▶ find the grid ─▶ recognise cells ─▶ read the goal ─▶ simulate moves ─▶ hint / swipe
 ```
 
-- `bot/grid.py`: знаходить поле будь-якої форми.
-- `bot/classify.py`: що в кожній клітинці.
-- `bot/goal.py`: ціль рівня і лічильники.
-- `bot/solver.py`: симулятор гри (збіги, падіння, спецфішки, желе, портали, течія) і пошук
-  найкращого ходу на 3 ходи вперед.
-- `bot/main.py`: головний цикл.
+- `bot/grid.py`: finds a board of any shape.
+- `bot/classify.py`: what is in each cell.
+- `bot/goal.py`: the level goal and its counters.
+- `bot/solver.py`: the game simulator (matches, falling, special pieces, jelly, portals, flow) and
+  a search for the best move three moves ahead.
+- `bot/main.py`: the main loop.
 
-Подробиці для розробника — у `CLAUDE.md`.
+Developer details are in `CLAUDE.md`; notes for coding agents are in `AGENTS.md`.
