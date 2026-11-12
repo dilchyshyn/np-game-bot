@@ -147,7 +147,18 @@ corner of the board.
 
 Without `--boosters` the bot never suggests gloves.
 
-### Live mode (the bot moves by itself): not tested yet!
+### Confirm mode (the bot moves only after you say yes)
+
+```bash
+.venv/bin/python -m bot.main --confirm
+```
+
+The bot shows its move (console + `debug/latest.png`) and waits. Press Enter to let it make that
+move, `q` + Enter to quit, or just make a move yourself on the phone: the bot notices it and thinks
+again. Instead of Enter you can create the file `debug/go` (e.g. `touch debug/go`). Gloves are only
+shown in this mode; tap them yourself.
+
+### Live mode (the bot moves by itself): only one live move tested so far!
 
 ```bash
 .venv/bin/python -m bot.main --max-moves 1 --boosters
@@ -164,6 +175,7 @@ does not tap "Next"; you open the next level yourself.
 | `--dry-run` | hints only, the bot taps nothing |
 | `--boosters` | allow glove hints |
 | `--boost-stuck 3` | suggest a glove if this many hints in a row make no progress on the goal (0 = only at the end of a level) |
+| `--confirm` | show each move and make it only after Enter (or `debug/go`) |
 | `--max-moves N` | live mode: stop after N moves |
 | `--depth 3` | how many moves ahead to think (more = slower) |
 | `--target red,ice` | set the level goal by hand if the bot reads it wrong |

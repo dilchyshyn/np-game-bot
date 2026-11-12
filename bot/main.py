@@ -2,12 +2,15 @@
 
     python -m bot.main --dry-run            # лише підказки: хід у консолі + debug/latest.png, свайпаєш сам
     python -m bot.main --max-moves 3        # бот сам робить 3 ходи й зупиняється
+    python -m bot.main --confirm            # підказка, а хід — лише після підтвердження (Enter або файл debug/go)
     python -m bot.main --target red,ice     # задати ціль вручну, якщо з екрана читається неправильно
     python -m bot.main --boosters           # дозволити рукавиці (лише в кінці рівня, коли інакше програш)
 """
 from __future__ import annotations
 
 import argparse
+import select
+import sys
 import time
 
 import cv2
@@ -30,6 +33,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dry-run", action="store_true", help="не свайпати, лише показувати хід")
     ap.add_argument("--target", default="", help="ціль рівня через кому: red,yellow,green,blue,purple,ice,jelly,blocks")
+    ap.add_argument("--confirm", action="store_true",
+                    help="показати хід і зробити його лише після підтвердження: Enter у консолі або файл debug/go "
+                         "(q — вийти); можна й походити самому на телефоні — бот це помітить")
     ap.add_argument("--max-moves", type=int, default=0, help="зупинитися після N ходів (0 = без ліміту)")
     ap.add_argument("--depth", type=int, default=0, help="глибина перебору (за замовчуванням з конфігу)")
     ap.add_argument("--mc", type=float, default=None,
@@ -55,6 +61,8 @@ def main() -> None:
                     help="не шукати хвилю напрямку течії (рівні, де фішки течуть убік, а не вниз)")
     ap.add_argument("--no-log", action="store_true", help="не зберігати кадри й рішення в debug/run_<час>/")
     args = ap.parse_args()
+    if args.confirm:
+        args.dry_run = False
 
     cfg = load_config()
     depth = args.depth or cfg.depth
@@ -172,6 +180,18 @@ def main() -> None:
         say(f"Хід {moves_done + 1}: {move.a} → {move.b}  оцінка {move.score:.0f}{left_s} "
               f"(згорить {ev.cleared}, лід {ev.ice}, желе {ev.jelly}, удари по блоках {ev.hits})")
 
+        if args.confirm:
+            go = debug / "go"
+            go.unlink(missing_ok=True)
+            print("Підтверди хід: Enter (або файл debug/go), q — вийти; або походи сам на телефоні.", flush=True)
+            answer = wait_confirm(go, lambda: state_of(screenshot(cfg)) != state.key())
+            if answer == "quit":
+                print("Зупинено за командою.")
+                return
+            if answer == "player":
+                say("Гравець походив сам (бот не свайпав).")
+                continue
+            say("Підтверджено — ходжу.")
         if args.dry_run:
             hinted = time.monotonic()
             changed = 0
@@ -186,6 +206,10 @@ def main() -> None:
             last_player_move = now
             moves_done += 1
         else:
+            # the board may have shifted while waiting for a confirmation: swipe only on the board hinted
+            if args.confirm and state_of(screenshot(cfg)) != state.key():
+                say("Поле змінилося, поки чекав підтвердження — хід не роблю, рахую заново.")
+                continue
             swipe(cfg, *safe_swipe_points(grid.center(*move.a), grid.center(*move.b), frame.shape[1], grid.pitch))
             time.sleep(0.5)
             settled = wait_stable(cfg, state_of, strict=True)
@@ -198,6 +222,26 @@ def main() -> None:
         if args.max_moves and moves_done >= args.max_moves:
             print("Досягнуто ліміту ходів.")
             return
+
+
+def wait_confirm(go_file, board_changed) -> str:
+    """Wait for a confirmation: Enter on the console (if it is a terminal) or `go_file` appearing
+    (written by whoever relays the user's "yes"). "q" quits. A board change twice in a row means the
+    player moved by hand. Returns "go", "quit" or "player"."""
+    tty = sys.stdin.isatty()
+    changed = 0
+    while True:
+        if go_file.exists():
+            text = go_file.read_text(encoding="utf-8").strip().lower()
+            go_file.unlink(missing_ok=True)
+            return "quit" if text.startswith("q") else "go"
+        if tty and select.select([sys.stdin], [], [], 0.3)[0]:
+            return "quit" if sys.stdin.readline().strip().lower().startswith("q") else "go"
+        if not tty:
+            time.sleep(0.3)
+        changed = changed + 1 if board_changed() else 0
+        if changed >= 2:
+            return "player"
 
 
 def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say=print, stuck=0) -> bool:
@@ -238,7 +282,7 @@ def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, 
 def _apply_glove(args, cfg, frame, grid, state, glove, cell, counts, state_of) -> bool:
     cv2.imwrite(str(ROOT / "debug" / "latest.png"),
                 draw_glove(frame, grid, state, glove, cell, button(frame.shape, glove)))
-    if args.dry_run:
+    if args.dry_run or args.confirm:     # gloves: only shown, the player taps them (no confirm step yet)
         while state_of(screenshot(cfg)) == state.key():
             time.sleep(0.3)
         return True
