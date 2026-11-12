@@ -74,6 +74,7 @@ def main() -> None:
         return classify_cells(img, g, cfg).key() if g else None
 
     moves_done = 0
+    last_player_move = None
     last_goal = None
     last_screen = None
     last_timed = None
@@ -146,8 +147,14 @@ def main() -> None:
               f"(згорить {ev.cleared}, лід {ev.ice}, желе {ev.jelly}, удари по блоках {ev.hits})")
 
         if args.dry_run:
+            hinted = time.monotonic()
             while state_of(screenshot(cfg)) == state.key():   # чекаємо, поки гравець зробить хід
                 time.sleep(0.3)
+            now = time.monotonic()
+            # player timing (user, 2026-11-12): detected within ~0.7 s (one screenshot + recognition)
+            say(f"Гравець походив: {now - hinted:.1f} с після підказки"
+                + (f", {now - last_player_move:.1f} с після попереднього ходу" if last_player_move else ""))
+            last_player_move = now
             moves_done += 1
         else:
             swipe(cfg, grid.center(*move.a), grid.center(*move.b))
