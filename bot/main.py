@@ -16,7 +16,7 @@ from tools.overlay import draw, draw_glove
 
 from .classify import classify_cells
 from .config import ROOT, load_config
-from .device import FrameRing, screenshot, swipe, wait_stable
+from .device import FrameRing, safe_swipe_points, screenshot, swipe, wait_stable
 from .flow import describe as describe_flow, detect_flow, scaled
 from .boosters import NAMES, button, read_counts
 from .digits import read_counter
@@ -186,7 +186,7 @@ def main() -> None:
             last_player_move = now
             moves_done += 1
         else:
-            swipe(cfg, grid.center(*move.a), grid.center(*move.b))
+            swipe(cfg, *safe_swipe_points(grid.center(*move.a), grid.center(*move.b), frame.shape[1], grid.pitch))
             time.sleep(0.5)
             settled = wait_stable(cfg, state_of, strict=True)
             if settled is not None and state_of(settled) == state.key():

@@ -219,6 +219,26 @@ def _shell(cfg: Config) -> Shell:
     return _SHELLS[cfg.serial]
 
 
+EDGE = 0.12      # share of the screen width kept clear of the system back gesture at each side
+
+
+def safe_swipe_points(p1, p2, width: int, pitch: float):
+    """The phone uses gesture navigation: a swipe that starts near the left/right screen edge may be
+    taken as "Back" (the edge zone is ~72-96 px on the 1220 px Xiaomi; outer board cells sit at
+    93-95 px). A swap is the same whichever cell the finger starts on, so start on the cell nearer
+    the middle; if that is still near an edge (a vertical swap in an outer column), shift both
+    points 0.3 pitch inwards (still inside the cells)."""
+    if p1 == p2:
+        return p1, p2
+    margin = lambda p: min(p[0], width - p[0])
+    if margin(p2) > margin(p1):
+        p1, p2 = p2, p1
+    if margin(p1) < EDGE * width:
+        dx = int(0.3 * pitch) * (1 if p1[0] < width / 2 else -1)
+        p1, p2 = (p1[0] + dx, p1[1]), (p2[0] + dx, p2[1])
+    return p1, p2
+
+
 def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int]) -> None:
     if p1 == p2:                                       # tap (activates a special piece)
         cmd = f"input tap {p1[0]} {p1[1]}"
