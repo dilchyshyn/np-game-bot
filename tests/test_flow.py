@@ -46,3 +46,14 @@ def test_top_down_wave_is_an_ordinary_level():
     g = _grid(6, 5)
     order = [(r, c) for r in range(6) for c in range(5)]
     assert detect_flow(*_frames(g, order, steps=40, band=8), g) is None
+
+
+def test_chaotic_map_is_not_a_flow():
+    # crate level 2026-11-12: the bot's own cascades gave this map (rows mixed, arrows up)
+    from bot.flow import plausible
+    rows = ["←←←←←↓←", "←←←↑↑←←", "↑↑↑↑↑↑↑", "↑↑↑←←←↓"]
+    d = {"←": (0, -1), "→": (0, 1), "↓": (1, 0), "↑": (-1, 0)}
+    flow = {(r, c): d[ch] for r, row in enumerate(rows) for c, ch in enumerate(row)}
+    assert not plausible(flow)
+    snake = {(0, c): (0, 1) for c in range(6)} | {(0, 6): (1, 0)} | {(1, c): (0, -1) for c in range(1, 7)}
+    assert plausible(snake)

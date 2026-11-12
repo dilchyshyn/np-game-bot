@@ -136,7 +136,21 @@ def detect_flow(frames: list[np.ndarray], times: list[float], grid: Grid) -> dic
     flow = flow_from_times(T, grid)
     if not flow or sum(d != (1, 0) for d in flow.values()) < 0.2 * len(flow):
         return None
+    if not plausible(flow):
+        return None
     return flow
+
+
+def plausible(flow: dict) -> bool:
+    """A real flow is a few straight runs: pieces never go up, and each row runs one way. On a crate
+    level (2026-11-12) the bot's own cascades in the frame ring gave a map with arrows every way."""
+    if any(d == (-1, 0) for d in flow.values()):
+        return False
+    rows: dict = {}
+    for (r, _), d in flow.items():
+        if d[0] == 0:
+            rows.setdefault(r, []).append(d[1])
+    return all(max(v.count(1), v.count(-1)) >= 0.8 * len(v) for v in rows.values())
 
 
 def scaled(grid: Grid, f: float) -> Grid:
