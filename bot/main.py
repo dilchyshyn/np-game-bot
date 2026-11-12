@@ -211,9 +211,18 @@ def main() -> None:
             if args.confirm and not any(state_of(screenshot(cfg)) == state.key() for _ in range(4)):
                 say("Поле змінилося, поки чекав підтвердження — хід не роблю, рахую заново.")
                 continue
-            swipe(cfg, *safe_swipe_points(grid.center(*move.a), grid.center(*move.b), frame.shape[1], grid.pitch))
+            pts = safe_swipe_points(grid.center(*move.a), grid.center(*move.b), frame.shape[1], grid.pitch)
+            swipe(cfg, *pts)
             time.sleep(0.5)
             settled = wait_stable(cfg, state_of, strict=True)
+            if (settled is not None and state_of(settled) == state.key() and not timed and left is not None
+                    and read_counter(settled, False) == left):
+                # 2026-11-12: one live swipe got no reaction at all (no swap animation, counter kept):
+                # the game never took it, so no move was spent — send it once more, slower
+                say("Гра не прийняла свайп (поле й лічильник ходів ті самі) — повторюю повільніше.")
+                swipe(cfg, *pts, ms=2 * cfg.swipe_ms)
+                time.sleep(0.5)
+                settled = wait_stable(cfg, state_of, strict=True)
             if settled is not None and state_of(settled) == state.key():
                 # The game spends a move even on a swap that matches nothing (user, 2026-11-11),
                 # so an unchanged board means recognition or the simulator is wrong: stop at once.

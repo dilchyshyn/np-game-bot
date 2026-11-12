@@ -239,11 +239,11 @@ def safe_swipe_points(p1, p2, width: int, pitch: float):
     return p1, p2
 
 
-def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int]) -> None:
+def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int], ms: int = 0) -> None:
     if p1 == p2:                                       # tap (activates a special piece)
         cmd = f"input tap {p1[0]} {p1[1]}"
     else:
-        cmd = f"input swipe {p1[0]} {p1[1]} {p2[0]} {p2[1]} {cfg.swipe_ms}"
+        cmd = f"input swipe {p1[0]} {p1[1]} {p2[0]} {p2[1]} {ms or cfg.swipe_ms}"
     code = _shell(cfg).run(cmd)
     if code != 0:
         raise DeviceError(f"{cmd}: код {code}")
