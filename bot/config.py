@@ -17,6 +17,9 @@ class Config:
     # --- ADB ---
     serial: str = ""              # серійник пристрою, якщо підключено кілька
     swipe_ms: int = 150
+    # "input": `input motionevent` (one Java start per event, gesture ~0.6 s, proven live);
+    # "sendevent": events written straight to the touchscreen node (~0.15-0.2 s; not tried live yet)
+    swipe_mode: str = "input"
     stable_diff: float = 1.5      # % змінених пікселів у зоні поля, нижче якого кадри «однакові»
     stable_diff_noisy: float = 2.5  # below this: still if the recognised state repeats on 3 frames
     # jelly-covered boards with portals (session 5 hang): a glare sweeps the jelly and portals glow,

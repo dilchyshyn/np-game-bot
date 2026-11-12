@@ -5,6 +5,7 @@ import subprocess
 import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -275,8 +276,115 @@ def swipe_cmd(p1: tuple[int, int], p2: tuple[int, int]) -> str:
                       f"input motionevent UP {x2} {y2}"])
 
 
-def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int], ms: int = 0) -> None:
-    if p1 == p2:                                       # tap (activates a special piece)
+@dataclass
+class Touch:
+    """The touchscreen input node and its coordinate range (`getevent -pl`), plus the screen size
+    in pixels (`wm size`) to scale screen points to touch units."""
+    dev: str
+    max_x: int
+    max_y: int
+    width: int
+    height: int
+    pressure: bool = False
+    major: bool = False
+
+    def scale(self, p: tuple[int, int]) -> tuple[int, int]:
+        return (round(p[0] * (self.max_x + 1) / self.width), round(p[1] * (self.max_y + 1) / self.height))
+
+
+def parse_getevent(text: str) -> list[dict]:
+    """`getevent -pl` → [{dev, name, abs: {code name: max}, direct}] per input device."""
+    devs, cur, in_abs = [], None, False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("add device"):
+            cur = {"dev": s.split(":", 1)[1].strip(), "name": "", "abs": {}, "direct": False}
+            devs.append(cur)
+            in_abs = False
+        elif cur is None:
+            continue
+        elif s.startswith("name:"):
+            cur["name"] = s.split(":", 1)[1].strip().strip('"')
+        elif s.startswith("ABS ("):
+            in_abs = True
+            s = s.split(":", 1)[1].strip()
+        elif s.startswith(("KEY (", "REL (", "SW (", "LED (", "MSC (", "FF (", "SYN (", "input props")):
+            in_abs = False
+        if s == "INPUT_PROP_DIRECT":
+            cur["direct"] = True
+        if in_abs and s.startswith("ABS_") and "max" in s:
+            name = s.split()[0]
+            for part in s.split(":", 1)[1].split(","):
+                k, _, v = part.strip().partition(" ")
+                if k == "max":
+                    cur["abs"][name] = int(v)
+    return devs
+
+
+def pick_touch(devs: list[dict], width: int, height: int) -> Touch | None:
+    for d in devs:
+        a = d["abs"]
+        if "ABS_MT_POSITION_X" in a and "ABS_MT_POSITION_Y" in a and "ABS_MT_TRACKING_ID" in a and d["direct"]:
+            return Touch(d["dev"], a["ABS_MT_POSITION_X"], a["ABS_MT_POSITION_Y"], width, height,
+                         "ABS_MT_PRESSURE" in a, "ABS_MT_TOUCH_MAJOR" in a)
+    return None
+
+
+_TOUCH: dict = {}
+
+
+def touch(cfg: Config) -> Touch:
+    """The touchscreen (found once per device). Raises DeviceError if there is none or the shell
+    user may not write to it — then sendevent can't work and the bot must not pretend it can."""
+    if cfg.serial not in _TOUCH:
+        devs = parse_getevent(_adb(cfg, "shell", "getevent -pl").decode(errors="replace"))
+        size = _adb(cfg, "shell", "wm size").decode().split()[-1]        # "Physical size: 1220x2712"
+        w, h = map(int, size.split("x"))
+        t = pick_touch(devs, w, h)
+        if t is None:
+            raise DeviceError("не знайшов сенсорний екран у getevent -pl")
+        if _shell(cfg).run(f"test -w {t.dev}") != 0:
+            raise DeviceError(f"немає права писати в {t.dev} (sendevent неможливий)")
+        _TOUCH[cfg.serial] = t
+    return _TOUCH[cfg.serial]
+
+
+_EV_SYN, _EV_KEY, _EV_ABS = 0, 1, 3
+_BTN_TOUCH, _BTN_TOOL_FINGER = 330, 325
+_MT_SLOT, _MT_MAJOR, _MT_X, _MT_Y, _MT_ID, _MT_PRESSURE = 47, 48, 53, 54, 57, 58
+
+
+def sendevent_swipe_cmd(t: Touch, p1: tuple[int, int], p2: tuple[int, int]) -> str:
+    """The same finger-like gesture as `swipe_cmd` (press, hold 0.12 s, three moves, release), as
+    raw multitouch events (protocol B) on the touchscreen node: each `sendevent` is a tiny native
+    process instead of a Java start, so the gesture takes ~0.15-0.2 s instead of ~0.6 s. A tap is
+    p1 == p2 (press, short hold, release)."""
+    def ev(typ, code, val):
+        return f"sendevent {t.dev} {typ} {code} {val}"
+    syn = ev(_EV_SYN, 0, 0)
+
+    def pos(p):
+        x, y = t.scale(p)
+        return [ev(_EV_ABS, _MT_X, x), ev(_EV_ABS, _MT_Y, y)]
+    down = [ev(_EV_ABS, _MT_SLOT, 0), ev(_EV_ABS, _MT_ID, 1000 + int(time.monotonic()) % 30000), *pos(p1)]
+    if t.major:
+        down.append(ev(_EV_ABS, _MT_MAJOR, 6))
+    if t.pressure:
+        down.append(ev(_EV_ABS, _MT_PRESSURE, 60))
+    down += [ev(_EV_KEY, _BTN_TOUCH, 1), ev(_EV_KEY, _BTN_TOOL_FINGER, 1), syn]
+    (x1, y1), (x2, y2) = p1, p2
+    moves = [] if p1 == p2 else [
+        c for k in (0.3, 0.6, 1.0)
+        for c in (*pos((round(x1 + (x2 - x1) * k), round(y1 + (y2 - y1) * k))), syn, "sleep 0.01")]
+    up = [ev(_EV_ABS, _MT_ID, 4294967295), ev(_EV_KEY, _BTN_TOUCH, 0), ev(_EV_KEY, _BTN_TOOL_FINGER, 0), syn]
+    hold = "sleep 0.12" if p1 != p2 else "sleep 0.05"
+    return "; ".join([*down, hold, *moves, *(["sleep 0.03"] if moves else []), *up])
+
+
+def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int], ms: int = 0, mode: str | None = None) -> None:
+    if (mode or cfg.swipe_mode) == "sendevent" and not ms:
+        cmd = sendevent_swipe_cmd(touch(cfg), p1, p2)  # taps too: same fast path
+    elif p1 == p2:                                     # tap (activates a special piece)
         cmd = f"input tap {p1[0]} {p1[1]}"
     elif ms:                                           # plain fast swipe (old way), kept for a retry
         cmd = f"input swipe {p1[0]} {p1[1]} {p2[0]} {p2[1]} {ms}"

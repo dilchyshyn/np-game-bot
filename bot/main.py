@@ -70,12 +70,17 @@ def main() -> None:
                          "план довший — не чіпати жодної)")
     ap.add_argument("--no-flow", action="store_true",
                     help="не шукати хвилю напрямку течії (рівні, де фішки течуть убік, а не вниз)")
+    ap.add_argument("--fast-swipe", action="store_true",
+                    help="жест через sendevent прямо в сенсор (~0.2 с замість ~0.6 с); ще не перевірено наживо. "
+                         "Якщо гра не прийме свайп, повтор іде звичайним жестом")
     ap.add_argument("--no-log", action="store_true", help="не зберігати кадри й рішення в debug/run_<час>/")
     args = ap.parse_args()
     if args.confirm:
         args.dry_run = False
 
     cfg = load_config()
+    if args.fast_swipe:
+        cfg.swipe_mode = "sendevent"
     depth = args.depth or cfg.depth
     timed_depth = args.timed_depth or depth
     mc_budget = cfg.mc_budget if args.mc is None else args.mc
@@ -392,7 +397,7 @@ def main() -> None:
                 # 2026-11-12: one live swipe got no reaction at all (no swap animation, counter kept):
                 # the game never took it, so no move was spent — send it once more, slower
                 say("Гра не прийняла свайп (поле й лічильник ходів ті самі) — повторюю.")
-                swipe(cfg, *pts)
+                swipe(cfg, *pts, mode="input")  # the proven gesture, whatever --swipe-mode says
                 time.sleep(0.5)
                 settled = wait_stable(cfg, state_of, strict=True, on_frame=on_frame)
             if settled is not None and state_of(settled) == seen_key:

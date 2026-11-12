@@ -172,6 +172,11 @@ tap those two buttons yourself and the bot picks up the next level.
 Tested on Nov 12: levels 27–40 in a row without a loss, about 1 min 50 s per level (~6 s per move,
 most of it the game's own animations). `--max-moves N` stops after N moves in total.
 
+`--fast-swipe` (experimental, not tried live yet): the swipe is written straight to the touchscreen
+with `sendevent` (~0.2 s instead of ~0.6 s). If the game ignores such a swipe, the retry uses the
+normal gesture. `python -m tools.speedtest` (sends no touches) shows whether the phone allows it and
+how long a screenshot and each gesture step take.
+
 Safety rules the bot follows:
 - a lost level (the dimmed dialog with "Грати ще") stops it for good, it never retries;
 - if it can't recognise the level goal, it makes no move and says so (use `--target` or play by hand);

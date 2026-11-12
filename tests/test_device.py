@@ -84,3 +84,40 @@ def test_swipe_is_a_held_finger_gesture():
     assert cmd.startswith("input motionevent DOWN 735 2004; sleep 0.12;")
     assert cmd.endswith("input motionevent UP 860 2004")
     assert "MOVE 860 2004" in cmd
+
+
+GETEVENT = """add device 1: /dev/input/event5
+  name:     "gpio-keys"
+  events:
+    KEY (0001): KEY_VOLUMEDOWN        KEY_VOLUMEUP
+  input props:
+    <none>
+add device 2: /dev/input/event3
+  name:     "xiaomi-touch"
+  events:
+    KEY (0001): BTN_TOUCH             BTN_TOOL_FINGER
+    ABS (0003): ABS_MT_SLOT           : value 0, min 0, max 9, fuzz 0, flat 0, resolution 0
+                ABS_MT_TOUCH_MAJOR    : value 0, min 0, max 255, fuzz 0, flat 0, resolution 0
+                ABS_MT_POSITION_X     : value 0, min 0, max 12199, fuzz 0, flat 0, resolution 0
+                ABS_MT_POSITION_Y     : value 0, min 0, max 27119, fuzz 0, flat 0, resolution 0
+                ABS_MT_TRACKING_ID    : value 0, min 0, max 65535, fuzz 0, flat 0, resolution 0
+  input props:
+    INPUT_PROP_DIRECT
+"""
+
+
+def test_touchscreen_found_and_scaled():
+    from bot.device import parse_getevent, pick_touch, sendevent_swipe_cmd
+    t = pick_touch(parse_getevent(GETEVENT), 1220, 2712)
+    assert t.dev == "/dev/input/event3" and (t.max_x, t.max_y) == (12199, 27119)
+    assert t.major and not t.pressure
+    assert t.scale((610, 1356)) == (6100, 13560)
+    cmd = sendevent_swipe_cmd(t, (100, 1000), (220, 1000))
+    parts = cmd.split("; ")
+    assert parts[0] == "sendevent /dev/input/event3 3 47 0"
+    assert "sendevent /dev/input/event3 3 53 1000" in parts and "sendevent /dev/input/event3 3 53 2200" in parts
+    assert parts.index("sleep 0.12") < parts.index("sendevent /dev/input/event3 3 53 2200")
+    assert parts[-4:] == ["sendevent /dev/input/event3 3 57 4294967295", "sendevent /dev/input/event3 1 330 0",
+                          "sendevent /dev/input/event3 1 325 0", "sendevent /dev/input/event3 0 0 0"]
+    tap = sendevent_swipe_cmd(t, (100, 1000), (100, 1000)).split("; ")
+    assert "sleep 0.12" not in tap and tap.count("sendevent /dev/input/event3 0 0 0") == 2
