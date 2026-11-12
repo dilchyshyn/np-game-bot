@@ -117,7 +117,8 @@ def flow_from_times(T: dict, grid: Grid, radius: int = 1) -> dict:
             if y in inside or x not in T or T[x] >= late:
                 continue
             nxt = [(T[n], d) for d in DIRS for n in [(x[0] + d[0], x[1] + d[1])]
-                   if n in T and T[n] >= T[x] and (n[0] + flow[n][0], n[1] + flow[n][1]) != x]
+                   if n in T and T[n] >= T[x] and n in flow                 # (crashed: n timed, no fit)
+                   and (n[0] + flow[n][0], n[1] + flow[n][1]) != x]
             if nxt:
                 flow[x] = max(nxt)[1]
     for cell in cells:                                   # fill gaps from the nearest known cell

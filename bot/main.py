@@ -260,8 +260,13 @@ def main() -> None:
         if ring and flow is None and flow_checks < 3 and not timed:
             # the game shows the flow as a wave of growing cells at the level start (user): look for
             # it in the last seconds of the background stream
-            flow_checks += 1
             ts, fs = ring.frames()
+            if not ts or ts[-1] - ts[0] < 4.0:
+                # the stream has just started (bot restarted mid-level): collect 4 s first; the wave
+                # shows often enough to be caught then (2026-11-12, snake level: found within 3 s)
+                time.sleep(max(0.0, 4.0 - (ts[-1] - ts[0] if ts else 0.0)))
+                ts, fs = ring.frames()
+            flow_checks += 1
             flow = detect_flow(fs, ts, scaled(grid, 0.25)) if len(fs) >= 10 else None
             if flow:
                 say("Рівень з течією фішок (за хвилею підсвічування):\n" + describe_flow(flow, grid))
