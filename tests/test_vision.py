@@ -225,3 +225,13 @@ def test_checkerboard_of_cones_and_pieces():
     img, cfg, g, s = load("a_checker_cones.png")
     assert (g.rows, g.cols) == (9, 9)
     assert all(s.t[r][c] == (CONE if (r + c) % 2 == 0 else 2) for r in range(9) for c in range(9))
+
+
+def test_green_cages_do_not_shift_the_grid():
+    # light-green cage bars used to pull the lattice half a cell down: pieces read as specials/bombs
+    from bot.solver import CAGE
+    img, cfg, g, s = load("a_green_cages.png")
+    assert (g.rows, g.cols) == (9, 11)
+    assert [s.t[r][3] for r in range(3)] == [1, 1, 0] and all(s.ov[r][3] & CAGE for r in range(3))
+    assert [s.t[3][c] for c in range(3)] == [3, 2, 1]
+    assert not any(s.t[r][c] in (5, 13) for r in range(9) for c in range(11))   # no SPECIAL / BOMB

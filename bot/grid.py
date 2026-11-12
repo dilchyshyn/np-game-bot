@@ -132,6 +132,12 @@ def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
     mask = cv2.inRange(hsv, (0, cfg.s_min, cfg.v_min), (180, 255, 255))
     # желе (H 6-17) склеює сусідні фігурки в один блоб — прибираємо його з маски
     mask[cv2.inRange(hsv[:, :, 0], 6, 17) > 0] = 0
+    # cage bars (light green, hue 36-60; Android green pieces are 66-77) make blobs on the cell
+    # borders and pull the lattice half a cell off (cage level 2026-11-12)
+    bgr0 = img[y0:y1, x0:x1]
+    bg0 = np.median(np.concatenate([bgr0[:, :6].reshape(-1, 3), bgr0[:, -6:].reshape(-1, 3)]), axis=0)
+    if bg0.min() > LIGHT_BG:                         # Android (light) theme only: the iPhone dark
+        mask[cv2.inRange(hsv[:, :, 0], 36, 60) > 0] = 0   # theme has other cages and greens
     min_px = cfg.min_px_frac * img.shape[1]
     # the opening scales with the piece size: on portal levels the red island outline and the
     # portal glow are thick enough to survive a 5x5 opening and glue all pieces into one blob

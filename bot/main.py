@@ -174,8 +174,11 @@ def main() -> None:
 
         if args.dry_run:
             hinted = time.monotonic()
-            while state_of(screenshot(cfg)) == state.key():   # чекаємо, поки гравець зробить хід
-                time.sleep(0.3)
+            changed = 0
+            while changed < 2:     # wait for the player's move; one odd frame (a misread) is not a move
+                changed = changed + 1 if state_of(screenshot(cfg)) != state.key() else 0
+                if not changed:
+                    time.sleep(0.3)
             now = time.monotonic()
             # player timing (user, 2026-11-12): detected within ~0.7 s (one screenshot + recognition)
             say(f"Гравець походив: {now - hinted:.1f} с після підказки"
