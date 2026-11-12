@@ -460,3 +460,20 @@ def test_special_cannot_swap_with_cone():
     from bot.solver import simulate
     assert simulate(s, (1, 1), (1, 2)) is None
     assert simulate(s, (1, 2), (1, 1)) is None
+
+
+def test_jelly_hidden_under_specials_by_badge_count():
+    # level 46: a rocket's sprite hides the jelly rim, its cell looked uncovered; the badge says
+    # only one cell is left → the rocket cell counts as covered, no false "this move wins"
+    from bot.solver import reconcile_jelly
+    J = [[True] * 4 for _ in range(3)]
+    J[0][0] = J[2][3] = False                          # (0, 0) rocket, (2, 3) really uncovered
+    s = State([[ROCKET_H, Y, G, B],
+               [G, B, Y, R],
+               [P, Y, R, G]], jelly=J)
+    assert reconcile_jelly(s, Goal(jelly=True, left={"jelly": 1})) == 1
+    assert s.jelly[0][0] and not s.jelly[2][3]
+    J2 = [row[:] for row in J]
+    s2 = State([row[:] for row in s.t], jelly=J2)
+    s2.jelly[0][0] = False
+    assert reconcile_jelly(s2, Goal(jelly=True, left={"jelly": 2})) == 0   # counts agree: untouched

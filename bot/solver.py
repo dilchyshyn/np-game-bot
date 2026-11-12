@@ -448,19 +448,23 @@ def reconcile_jelly(s: State, g: "Goal") -> int:
     """Crates hide the jelly under them (their bars cover the cell rim). If more cells look uncovered
     than the goal badge says are left, the extra ones hide under crates: mark caged cells covered
     (level 46: 6 cells looked uncovered with badge 3 — two were crates; the bot claimed "this move
-    wins" by covering a crate cell). Returns how many cells were marked."""
+    wins" by covering a crate cell). Special pieces hide the rim the same way (level 46: a rocket
+    cell looked uncovered); if there are still too many uncovered cells after the crates, all
+    special cells are marked covered — cautious: fewer counted units, never a false "wins".
+    Returns how many cells were marked."""
     left = g.left.get("jelly") if g.jelly else None
     if left is None:
         return 0
     open_ = [(r, c) for r in range(s.R) for c in range(s.C)
              if s.t[r][c] is not None and not s.jelly[r][c]]
-    if len(open_) <= left:
-        return 0
     n = 0
-    for r, c in open_:
-        if s.ov[r][c] & CAGE:
-            s.jelly[r][c] = True
-            n += 1
+    for hides in (lambda r, c: s.ov[r][c] & CAGE, lambda r, c: is_special(s.t[r][c])):
+        if len(open_) - n <= left:
+            break
+        for r, c in open_:
+            if not s.jelly[r][c] and hides(r, c):
+                s.jelly[r][c] = True
+                n += 1
     return n
 
 
