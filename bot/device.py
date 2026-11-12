@@ -86,7 +86,10 @@ class FrameRing:
     """The last `keep` seconds of the screen as small frames (quarter size), from an endless H.264
     stream (`adb exec-out screenrecord`, restarted every ~170 s), so a short animation that already
     ended (the flow wave at a level start) can still be examined. Runs in a thread; `frames(since)`
-    returns (times, frames)."""
+    returns (times, frames).
+
+    The stream heats the phone (2026-11-12: 45 °C), so it runs only while needed: `resume()` between
+    levels / at a level start, `pause()` once the flow of the level is known."""
 
     def __init__(self, cfg: Config, keep: float = 8.0, size: tuple[int, int] = (610, 1356),
                  small: tuple[int, int] = (305, 678), every: int = 2):
@@ -96,6 +99,8 @@ class FrameRing:
         self.buf = collections.deque()
         self.lock = threading.Lock()
         self.stop = False
+        self.active = threading.Event()
+        self.active.set()
         self.procs: list = []
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -103,6 +108,8 @@ class FrameRing:
     def _run(self) -> None:
         w, h = self.size
         while not self.stop:
+            if not self.active.wait(0.5):
+                continue
             adb = ["adb"] + (["-s", self.cfg.serial] if self.cfg.serial else []) + [
                 "exec-out", "screenrecord", "--output-format=h264", "--time-limit", "170",
                 "--size", f"{w}x{h}", "-"]
@@ -112,7 +119,7 @@ class FrameRing:
             src.stdout.close()
             self.procs = [src, dec]
             n = 0
-            while not self.stop:
+            while not self.stop and self.active.is_set():
                 buf = dec.stdout.read(w * h * 3)
                 if len(buf) < w * h * 3:
                     break
@@ -128,7 +135,7 @@ class FrameRing:
                         self.buf.popleft()
             for p in self.procs:
                 p.kill()
-            if not self.stop:
+            if not self.stop and self.active.is_set():
                 time.sleep(1.0)
 
     def frames(self, since: float = 0.0) -> tuple[list[float], list[np.ndarray]]:
@@ -136,8 +143,25 @@ class FrameRing:
             items = [x for x in self.buf if x[0] >= since]
         return [t for t, _ in items], [f for _, f in items]
 
+    def resume(self) -> None:
+        if not self.active.is_set():
+            with self.lock:
+                self.buf.clear()             # frames from before the pause would fake a time span
+            self.active.set()
+
+    def pause(self) -> None:
+        if self.active.is_set():
+            self.active.clear()
+            for p in self.procs:             # unblocks the reader; the phone's screenrecord ends
+                p.kill()
+
+    @property
+    def running(self) -> bool:
+        return self.active.is_set()
+
     def close(self) -> None:
         self.stop = True
+        self.active.clear()
         for p in self.procs:
             p.kill()
 

@@ -203,6 +203,8 @@ def main() -> None:
                 continue
         screen = classify_screen(frame)
         if screen != "game":
+            if ring:
+                ring.resume()                   # between levels: the flow wave comes at the level start
             # never swipe on anything but a clean level screen; a dialog during a live run means
             # the level is over (lost) or needs a human decision, so the bot stops for good
             if screen == "popup" and not args.dry_run:
@@ -258,6 +260,7 @@ def main() -> None:
         if sig != level_sig or (left is not None and last_left is not None and left > last_left):
             level_sig, flow, flow_checks, stuck = sig, None, 0, 0           # a new level
         if ring and flow is None and flow_checks < 3 and not timed:
+            ring.resume()                       # no-op unless the level changed without a menu between
             # the game shows the flow as a wave of growing cells at the level start (user): look for
             # it in the last seconds of the background stream
             ts, fs = ring.frames()
@@ -270,6 +273,8 @@ def main() -> None:
             flow = detect_flow(fs, ts, scaled(grid, 0.25)) if len(fs) >= 10 else None
             if flow:
                 say("Рівень з течією фішок (за хвилею підсвічування):\n" + describe_flow(flow, grid))
+        if ring and ring.running and (flow is not None or flow_checks >= 3 or timed):
+            ring.pause()                        # flow known: the stream only heats the phone now
         state, goal, hidden, timed, left, d, exclude = inputs(frame, state, flow)
         if hidden and hidden != last_hidden:
             say(f"Лід під блоками: {hidden} (видимого менше, ніж на значку цілі) — враховую.")
