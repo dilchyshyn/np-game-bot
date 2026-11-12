@@ -102,6 +102,8 @@ def win_button(img: np.ndarray) -> tuple[float, float] | None:
         _TITLE = cv2.imread(str(Path(__file__).parent / "data" / "win_title.png"), cv2.IMREAD_GRAYSCALE)
     h = sm.shape[0]
     band = cv2.cvtColor(sm[int(WIN_TITLE_Y[0] * h):int(WIN_TITLE_Y[1] * h)], cv2.COLOR_BGR2GRAY)
+    if band.shape[0] < _TITLE.shape[0] or band.shape[1] < _TITLE.shape[1]:
+        return None                    # not a portrait phone frame (screen off / rotated): crashed the bot
     if cv2.matchTemplate(band, _TITLE, cv2.TM_CCOEFF_NORMED).max() < 0.7:
         return None
     return _red_bar(sm, WIN_BUTTON_Y)
