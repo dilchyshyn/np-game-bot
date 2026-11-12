@@ -361,3 +361,15 @@ def test_monte_carlo_returns_a_sure_win_at_once():
     g = Goal(colors={4}, left={"purple": 3})
     m = mc_best_move(_mc_board(), g, depth=2, beam=4, moves_left=5, budget=5.0)
     assert m.wins and m.samples == 0
+
+
+def test_two_balls_clear_the_board_but_spread_jelly_cautiously():
+    # video 2026-11-12: ball+ball emptied all 81 cells, jelly reached only 13 of 27 uncovered cells
+    t = [[(r * 3 + c) % 4 for c in range(6)] for r in range(6)]
+    t[5][0], t[5][1] = BALL, BALL
+    jelly = [[False] * 6 for _ in range(6)]
+    jelly[5][1] = True
+    after, ev = simulate(State(t, jelly=jelly), (5, 0), (5, 1))
+    assert ev.cleared == 34                                   # every coloured piece is gone
+    assert 0 < ev.jelly < 34                                  # but jelly does not cover the board
+    assert ev.jelly == max(sum(row.count(c) for row in t) for c in range(4))

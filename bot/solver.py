@@ -488,7 +488,13 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
     if SPECIAL in kinds:
         ev.activated += 2
     elif k1 == BALL and k2 == BALL:
-        _blast(s, [(i, j) for i in range(s.R) for j in range(s.C)], ev, jelly, chain)
+        # the whole board is cleared (video 2026-11-12, npgame_bot_20261112_020213 102.5 s), but
+        # jelly reached only 13 of 27 cells (all of one colour + some others; rule unknown).
+        # Cautious (user): jelly spreads to the most common colour only, the rest without it
+        colour = _most_common_colour(s)
+        cells = [(i, j) for i in range(s.R) for j in range(s.C)]
+        _blast(s, [x for x in cells if s.t[x[0]][x[1]] == colour], ev, jelly, chain)
+        _blast(s, cells, ev, False, chain)
     elif BALL in kinds:
         colour = _most_common_colour(s)
         n = sum(v == colour for row in s.t for v in row)
