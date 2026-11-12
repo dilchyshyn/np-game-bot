@@ -77,7 +77,9 @@ def classify_patch(cen: Feat, ring: Feat, light: bool = False) -> tuple[int | No
     if cen.frac(JELLY) > 0.6:
         return EMPTY, 0, True, 0, False
     if cen.white > 0.7 and ring.white > 0.35:
-        return BLOCK, 0, jelly, 1, False                      # камінь
+        # a white tile covers most of the rim: jelly shows only as a thin orange edge around it
+        # (level 46: 0.07-0.12 with jelly, 0.00-0.05 without; user: the tile without jelly was visible)
+        return BLOCK, 0, jelly or ring.frac(JELLY) > 0.06, 1, False   # камінь / біла плитка
     fr = [cen.frac(b) for b in PIECE_HUES]
     best = int(np.argmax(fr))
     if fr[best] > (0.35 if cage else 0.6):

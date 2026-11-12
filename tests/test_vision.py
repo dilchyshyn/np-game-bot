@@ -265,3 +265,14 @@ def test_crate_bars_split_pieces_but_not_the_grid():
     img, cfg, g, s = load("a_crates_split.png")
     assert (g.rows, g.cols) == (9, 7)
     assert [s.ov[1][c] for c in range(7)] == [CAGE, 0, CAGE, CAGE, CAGE, 0, CAGE]
+
+
+def test_jelly_around_white_tiles_and_under_crates():
+    # level 46: the last uncovered cell is the white tile (8, 8); the tile (8, 5) has a thin orange
+    # jelly edge, the crate (6, 3) hides its jelly — badge 1 = one uncovered cell
+    from bot.solver import reconcile_jelly
+    img, cfg, g, s = load("a_jelly_tile.png")
+    goal = read_goal(img, cfg)
+    reconcile_jelly(s, goal)
+    open_ = [(r, c) for r in range(s.R) for c in range(s.C) if s.t[r][c] is not None and not s.jelly[r][c]]
+    assert goal.left == {"jelly": 1} and open_ == [(8, 8)]

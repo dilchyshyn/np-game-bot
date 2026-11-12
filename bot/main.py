@@ -26,7 +26,7 @@ from .digits import read_counter
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
 from .screen import classify_screen, is_timed
-from .solver import best_glove, best_move, glove_plan, goal_units, mc_best_move, untyped_special_moves
+from .solver import best_glove, best_move, reconcile_jelly, glove_plan, goal_units, mc_best_move, untyped_special_moves
 
 
 def main() -> None:
@@ -132,6 +132,7 @@ def main() -> None:
         if run:
             cv2.imwrite(str(run / f"{step:04d}.png"), frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
         goal = fixed_goal or read_goal(frame, cfg)
+        reconcile_jelly(state, goal)            # jelly hidden under crates, judged by the badge count
         goal_s = describe(goal) + (f"  (лишилось: {', '.join(f'{k} {v}' for k, v in goal.left.items())})"
                                    if goal.left else "") + (f"  (виконано: {', '.join(sorted(goal.done))})"
                                                             if goal.done else "")
