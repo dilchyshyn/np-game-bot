@@ -80,9 +80,10 @@ FUTURE = 0.5   # вага наступних ходів: нові фігурки
 
 
 class State:
-    __slots__ = ("t", "ov", "hp", "jelly", "iceblocks", "walls", "portals", "R", "C")
+    __slots__ = ("t", "ov", "hp", "jelly", "iceblocks", "walls", "portals", "flow", "R", "C")
 
-    def __init__(self, t, ov=None, hp=None, jelly=None, iceblocks=(), walls=frozenset(), portals=None):
+    def __init__(self, t, ov=None, hp=None, jelly=None, iceblocks=(), walls=frozenset(), portals=None,
+                 flow=None):
         self.R, self.C = len(t), len(t[0])
         self.t = [list(row) for row in t]
         self.ov = [list(row) for row in ov] if ov else [[0] * self.C for _ in range(self.R)]
@@ -91,9 +92,10 @@ class State:
         self.iceblocks = set(iceblocks)
         self.walls = frozenset(walls)          # {frozenset({cell_a, cell_b}), ...}, never changes
         self.portals = portals or {}           # exit cell (bottom of a column) -> entry cell, never changes
+        self.flow = flow or None               # cell -> (dr, dc) where its piece falls; None = straight down
 
     def copy(self) -> "State":
-        return State(self.t, self.ov, self.hp, self.jelly, self.iceblocks, self.walls, self.portals)
+        return State(self.t, self.ov, self.hp, self.jelly, self.iceblocks, self.walls, self.portals, self.flow)
 
     def key(self):
         return (tuple(map(tuple, self.t)), tuple(map(tuple, self.ov)),
@@ -301,10 +303,86 @@ def _falls(s: State, r: int, c: int) -> bool:
 _REFILL = None
 
 
+def _flow_maps(s: State):
+    """For a flow level: successor of each cell (None = the flow leaves the board there: an exit),
+    predecessors (the one in line first), and the cells ordered downstream first. Cached per flow."""
+    key = id(s.flow)
+    hit = _FLOW_CACHE.get(key)
+    if hit and hit[0] is s.flow:
+        return hit[1]
+    succ, preds = {}, {}
+    for (r, c), (dr, dc) in s.flow.items():
+        n = (r + dr, c + dc)
+        succ[(r, c)] = n if s.inside(*n) and s.t[n[0]][n[1]] is not None and n in s.flow else None
+    for cell, n in succ.items():
+        if n is not None:
+            preds.setdefault(n, []).append(cell)
+    for e, ps in preds.items():
+        d = s.flow[e]
+        ps.sort(key=lambda p: (p[0] + d[0], p[1] + d[1]) != e)   # the predecessor in line first
+    dist = {}
+    for cell in succ:
+        path, x = [], cell
+        while x is not None and x not in dist and x not in path:
+            path.append(x)
+            x = succ[x]
+        base = dist.get(x, 0) if x is not None else -1
+        if x is not None and x not in dist:                      # a loop: treat as far away
+            base = 10 ** 6
+        for k, y in enumerate(reversed(path)):
+            dist[y] = base + k + 1
+    order = sorted(succ, key=lambda x: dist[x])
+    res = (succ, preds, order, dist)
+    _FLOW_CACHE[key] = (s.flow, res)
+    return res
+
+
+_FLOW_CACHE: dict = {}
+
+
+def _gravity_flow(s: State) -> None:
+    """Gravity along a flow field (levels where pieces run sideways, e.g. a snake from the top left
+    to an exit at the bottom left; the game shows the direction as a wave of growing cells). An empty
+    cell takes the piece of a predecessor (the one in line first); a cell with no predecessor on the
+    board is a source and gets a new piece. Cells are visited downstream first, repeated until still."""
+    succ, preds, order, _ = _flow_maps(s)
+    t = s.t
+    moved = True
+    while moved:
+        moved = False
+        for e in order:
+            if t[e[0]][e[1]] != EMPTY:
+                continue
+            ps = preds.get(e)
+            if not ps:
+                t[e[0]][e[1]] = UNKNOWN if _REFILL is None else _REFILL()
+                moved = True
+                continue
+            for p in ps:
+                if t[p[0]][p[1]] not in (None, EMPTY) and _falls(s, *p):
+                    t[e[0]][e[1]], t[p[0]][p[1]] = t[p[0]][p[1]], EMPTY
+                    moved = True
+                    break
+
+
+def _progress(s: State, r: int, c: int) -> int:
+    """How far an item has come: its row, or on a flow level 1000 minus the steps left to the exit."""
+    if s.flow:
+        return 1000 - _flow_maps(s)[3].get((r, c), 1000)
+    return r
+
+
+def _item_depth(s: State) -> int:
+    return sum(_progress(s, r, c) for r, c in _items(s))
+
+
 def gravity(s: State) -> None:
     """Pieces fall straight down. The top cell of a segment is refilled with UNKNOWN, unless it is
     a portal entry: then it takes the piece from the portal exit (bottom of another column), which
     in turn is refilled from above. Repeats until nothing moves (portals link columns)."""
+    if s.flow:
+        _gravity_flow(s)
+        return
     t = s.t
     stop = WALL_BLOCKS_FALL and bool(s.walls)
     feeds = {e: x for x, e in s.portals.items()}          # entry cell -> exit cell
@@ -564,16 +642,20 @@ def _items(s: State) -> list[Cell]:
 def _collect_items(s: State, ev: Events, depth_before: int) -> None:
     """Removes items that reached the lowest cell of their column; records drop progress."""
     while True:
-        done = [(r, c) for r, c in _items(s) if (r, c) not in s.portals
-                and not any(s.t[r2][c] is not None for r2 in range(r + 1, s.R))]
+        if s.flow:
+            succ = _flow_maps(s)[0]
+            done = [x for x in _items(s) if x in succ and succ[x] is None]
+        else:
+            done = [(r, c) for r, c in _items(s) if (r, c) not in s.portals
+                    and not any(s.t[r2][c] is not None for r2 in range(r + 1, s.R))]
         if not done:
             break
         for r, c in done:
             s.t[r][c] = EMPTY
             ev.drop += 1
-            depth_before -= r
+            depth_before -= _progress(s, r, c)
         resolve(s, ev)
-    ev.sink = max(0, sum(r for r, _ in _items(s)) - depth_before)
+    ev.sink = max(0, _item_depth(s) - depth_before)
 
 
 def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
@@ -591,7 +673,7 @@ def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
     elif ITEM in (va, vb) and (is_special(va) or is_special(vb)):
         return None     # user (2026-11-12): a special can't be swapped with the NP item
     n, ev = s.copy(), Events()
-    depth = sum(r for r, _ in _items(s))
+    depth = _item_depth(s)
     n.t[a[0]][a[1]], n.t[b[0]][b[1]] = vb, va
     chain: list = []
     if a == b:
@@ -767,7 +849,7 @@ def apply_glove(s: State, glove: str, cell: Cell) -> tuple[State, Events]:
     """A glove hit on `cell`: like a special's blast (no move spent). Jelly spreads over the cleared
     cells only if the tapped cell has jelly (user, same as for specials)."""
     n, ev = s.copy(), Events()
-    depth = sum(r for r, _ in _items(s))
+    depth = _item_depth(s)
     chain: list = []
     _blast(n, GLOVE_CELLS[glove](n, *cell), ev, n.jelly[cell[0]][cell[1]], chain)
     _run_chain(n, ev, chain)

@@ -51,6 +51,97 @@ def decode_raw(data: bytes) -> np.ndarray:
     return cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGR)
 
 
+def stream(cfg: Config, seconds: float = 4.0, size: tuple[int, int] = (610, 1356), every: int = 3) -> list[np.ndarray]:
+    """A burst of fast frames: `adb exec-out screenrecord` as an H.264 stream decoded by ffmpeg
+    (~60 fps at half size, starts in ~0.4 s, runs alongside the phone's own screenrecord loop).
+    Keeps every `every`-th frame. Frames are only produced while the screen changes, so the frame
+    index is a time proxy only during continuous animation (the flow wave)."""
+    w, h = size
+    adb = ["adb"] + (["-s", cfg.serial] if cfg.serial else []) + [
+        "exec-out", "screenrecord", "--output-format=h264", "--time-limit", str(int(np.ceil(seconds))),
+        "--size", f"{w}x{h}", "-"]
+    src = subprocess.Popen(adb, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    dec = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-f", "h264", "-i", "-", "-f", "rawvideo",
+                            "-pix_fmt", "bgr24", "-"], stdin=src.stdout, stdout=subprocess.PIPE)
+    src.stdout.close()
+    frames, n = [], 0
+    try:
+        while True:
+            buf = dec.stdout.read(w * h * 3)
+            if len(buf) < w * h * 3:
+                break
+            if n % every == 0:
+                frames.append(np.frombuffer(buf, np.uint8).reshape(h, w, 3))
+            n += 1
+    finally:
+        for p in (src, dec):
+            try:
+                p.wait(timeout=seconds + 5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+    return frames
+
+
+class FrameRing:
+    """The last `keep` seconds of the screen as small frames (quarter size), from an endless H.264
+    stream (`adb exec-out screenrecord`, restarted every ~170 s), so a short animation that already
+    ended (the flow wave at a level start) can still be examined. Runs in a thread; `frames(since)`
+    returns (times, frames)."""
+
+    def __init__(self, cfg: Config, keep: float = 8.0, size: tuple[int, int] = (610, 1356),
+                 small: tuple[int, int] = (305, 678), every: int = 2):
+        import collections
+        import threading
+        self.cfg, self.keep, self.size, self.small, self.every = cfg, keep, size, small, every
+        self.buf = collections.deque()
+        self.lock = threading.Lock()
+        self.stop = False
+        self.procs: list = []
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        w, h = self.size
+        while not self.stop:
+            adb = ["adb"] + (["-s", self.cfg.serial] if self.cfg.serial else []) + [
+                "exec-out", "screenrecord", "--output-format=h264", "--time-limit", "170",
+                "--size", f"{w}x{h}", "-"]
+            src = subprocess.Popen(adb, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            dec = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-f", "h264", "-i", "-", "-f", "rawvideo",
+                                    "-pix_fmt", "bgr24", "-"], stdin=src.stdout, stdout=subprocess.PIPE)
+            src.stdout.close()
+            self.procs = [src, dec]
+            n = 0
+            while not self.stop:
+                buf = dec.stdout.read(w * h * 3)
+                if len(buf) < w * h * 3:
+                    break
+                n += 1
+                if n % self.every:
+                    continue
+                img = cv2.resize(np.frombuffer(buf, np.uint8).reshape(h, w, 3), self.small,
+                                 interpolation=cv2.INTER_AREA)
+                now = time.monotonic()
+                with self.lock:
+                    self.buf.append((now, img))
+                    while self.buf and self.buf[0][0] < now - self.keep:
+                        self.buf.popleft()
+            for p in self.procs:
+                p.kill()
+            if not self.stop:
+                time.sleep(1.0)
+
+    def frames(self, since: float = 0.0) -> tuple[list[float], list[np.ndarray]]:
+        with self.lock:
+            items = [x for x in self.buf if x[0] >= since]
+        return [t for t, _ in items], [f for _, f in items]
+
+    def close(self) -> None:
+        self.stop = True
+        for p in self.procs:
+            p.kill()
+
+
 def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int]) -> None:
     if p1 == p2:                                       # tap (activates a special piece)
         _adb(cfg, "shell", "input", "tap", str(p1[0]), str(p1[1]))

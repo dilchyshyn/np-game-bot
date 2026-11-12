@@ -62,6 +62,25 @@ def draw(img: np.ndarray, grid: Grid, s: State, move: Move | None) -> np.ndarray
     return out
 
 
+def draw_glove(img: np.ndarray, grid: Grid, s: State, glove: str, cell, button_xy) -> np.ndarray:
+    """Hint for a glove: a yellow ring on its button, the hit cells framed, an arrow button -> cell."""
+    out = draw(img, grid, s, None)
+    r, c = cell
+    cells = {"hook": [(r, k) for k in range(s.C)], "uppercut": [(k, c) for k in range(s.R)],
+             "jab": [(r, c)]}[glove]
+    half = int(grid.pitch * 0.5)
+    for rr, cc in cells:
+        if s.t[rr][cc] is None:
+            continue
+        x, y = grid.center(rr, cc)
+        cv2.rectangle(out, (x - half, y - half), (x + half, y + half), (0, 230, 255), 8)
+    for col, wdt in (((255, 255, 255), 16), ((0, 230, 255), 9)):
+        cv2.circle(out, button_xy, int(grid.pitch * 0.75), col, wdt)
+        cv2.arrowedLine(out, button_xy, grid.center(r, c), col, wdt, tipLength=0.08)
+    cv2.circle(out, grid.center(r, c), int(grid.pitch * 0.42), (0, 0, 255), 9)
+    return out
+
+
 def main() -> None:
     cfg = load_config()
     out_dir = ROOT / "debug"

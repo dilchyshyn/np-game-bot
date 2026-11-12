@@ -12,17 +12,18 @@ import time
 
 import cv2
 
-from tools.overlay import draw
+from tools.overlay import draw, draw_glove
 
 from .classify import classify_cells
 from .config import ROOT, load_config
-from .device import screenshot, swipe, wait_stable
+from .device import FrameRing, screenshot, swipe, wait_stable
+from .flow import describe as describe_flow, detect_flow, scaled
 from .boosters import NAMES, button, read_counts
 from .digits import read_counter
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
 from .screen import classify_screen, is_timed
-from .solver import best_move, glove_plan, mc_best_move, untyped_special_moves
+from .solver import best_glove, best_move, glove_plan, goal_units, mc_best_move, untyped_special_moves
 
 
 def main() -> None:
@@ -43,10 +44,15 @@ def main() -> None:
                          "(1 = перед останнім ходом: раніше нові фішки згори ще можуть допомогти)")
     ap.add_argument("--untyped-specials", action="store_true",
                     help="дозволити ходи зі спецфішкою нерозпізнаного типу (за замовчуванням ні: це може бути хибне розпізнавання)")
+    ap.add_argument("--boost-stuck", type=int, default=3,
+                    help="рукавиця раніше: якщо стільки підказок поспіль не просувають ціль, а рукавиця "
+                         "просуває (напр. желе лише в бічних стовпчиках), 0 = лише в кінці рівня")
     ap.add_argument("--boost-seconds", type=int, default=10, help="те саме для рівнів на час, у секундах")
     ap.add_argument("--boost-max", type=int, default=0,
                     help="скільки рукавиць щонайбільше витратити на рівень (0 = скільки треба для перемоги; "
                          "план довший — не чіпати жодної)")
+    ap.add_argument("--no-flow", action="store_true",
+                    help="не шукати хвилю напрямку течії (рівні, де фішки течуть убік, а не вниз)")
     ap.add_argument("--no-log", action="store_true", help="не зберігати кадри й рішення в debug/run_<час>/")
     args = ap.parse_args()
 
@@ -75,6 +81,10 @@ def main() -> None:
 
     moves_done = 0
     last_player_move = None
+    last_left = None
+    level_sig, flow, flow_checks = None, None, 0
+    ring = None if args.no_flow else FrameRing(cfg)
+    stuck = 0                  # hints in a row whose move scores no goal unit (reset on a new level)
     last_goal = None
     last_screen = None
     last_timed = None
@@ -122,6 +132,18 @@ def main() -> None:
             last_timed = timed
             say("Рівень на час (глибина %d)." % timed_depth if timed else "Рівень на ходи (глибина %d)." % depth)
         left = read_counter(frame, timed)
+        sig = (grid.rows, grid.cols, tuple(map(tuple, grid.present)))
+        if sig != level_sig or (left is not None and last_left is not None and left > last_left):
+            level_sig, flow, flow_checks, stuck = sig, None, 0, 0           # a new level
+        if ring and flow is None and flow_checks < 3 and not timed:
+            # the game shows the flow as a wave of growing cells at the level start (user): look for
+            # it in the last seconds of the background stream
+            flow_checks += 1
+            ts, fs = ring.frames()
+            flow = detect_flow(fs, ts, scaled(grid, 0.25)) if len(fs) >= 10 else None
+            if flow:
+                say("Рівень з течією фішок (за хвилею підсвічування):\n" + describe_flow(flow, grid))
+        state.flow = flow
         # a wrong swap costs a move: skip cells that are "some special" of unknown type (maybe a misread)
         exclude = frozenset() if args.untyped_specials else untyped_special_moves(state)
         if timed or mc_budget <= 0:     # timed levels: the clock runs while the bot thinks
@@ -136,7 +158,11 @@ def main() -> None:
             time.sleep(2)
             continue
         ev = move.events
-        if args.boosters and use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say):
+        last_left = left
+        stuck = stuck + 1 if goal.known() and goal_units(move.events, goal) == 0 else 0
+        if args.boosters and use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say,
+                                       stuck):
+            stuck = 0
             continue
         left_s = "" if left is None else (f"  [лишилось {left} с]" if timed else f"  [лишилось ходів: {left}]")
         if move.wins:
@@ -171,13 +197,24 @@ def main() -> None:
             return
 
 
-def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say=print) -> bool:
+def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say=print, stuck=0) -> bool:
     """Last resort near the end of a level: when the remaining moves can't win, but some gloves
     followed by those moves can (a glove may score goal units itself or set up a combo), use the
     first glove of that plan; the loop re-plans after it. Gloves are per account and scarce — never
     spent on a level that stays lost. Returns True if one was used (or, in dry-run, suggested)."""
     if left is None or left < 1 or move.wins:
         return False
+    if not timed and args.boost_stuck and stuck >= args.boost_stuck:
+        # the moves can't reach the goal at all (e.g. jelly only in side columns: a hook tapped on a
+        # jelly cell spreads it over the whole row, and later matches spread it further) — waiting for
+        # the last move would waste the level (user, 2026-11-12)
+        counts = read_counts(frame)
+        g = best_glove(state, goal, {k: v or 0 for k, v in counts.items()})
+        if g:
+            glove, cell = g[0], g[1]
+            say(f"Рукавиця: {NAMES[glove]} на {cell}  ({stuck} підказок поспіль не просувають ціль, "
+                f"а вона дає {goal_units(g[3], goal)}; цього типу лишилось {counts[glove]})")
+            return _apply_glove(args, cfg, frame, grid, state, glove, cell, counts, state_of)
     if left > (args.boost_seconds if timed else args.boost_moves):
         return False
     counts = read_counts(frame)
@@ -192,6 +229,12 @@ def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, 
     glove, cell = plan[0]
     say(f"Рукавиця: {NAMES[glove]} на {cell}  (план до перемоги: {len(plan)} рукавиць; "
           f"цього типу лишилось {counts[glove]})")
+    return _apply_glove(args, cfg, frame, grid, state, glove, cell, counts, state_of)
+
+
+def _apply_glove(args, cfg, frame, grid, state, glove, cell, counts, state_of) -> bool:
+    cv2.imwrite(str(ROOT / "debug" / "latest.png"),
+                draw_glove(frame, grid, state, glove, cell, button(frame.shape, glove)))
     if args.dry_run:
         while state_of(screenshot(cfg)) == state.key():
             time.sleep(0.3)

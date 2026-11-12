@@ -373,3 +373,47 @@ def test_two_balls_clear_the_board_but_spread_jelly_cautiously():
     assert ev.cleared == 34                                   # every coloured piece is gone
     assert 0 < ev.jelly < 34                                  # but jelly does not cover the board
     assert ev.jelly == max(sum(row.count(c) for row in t) for c in range(4))
+
+
+def _snake_flow():
+    """Like the 2026-11-12 level: rows 0-1 run right, column 3 runs down, rows 3-4 run left and
+    leave the board at the left edge (row 2 holds only the passage cell (2, 3))."""
+    t = [[0, 1, 2, 3], [1, 2, 3, 0], [N, N, N, 1], [2, 3, 0, 1], [3, 0, 1, 2]]
+    flow = {}
+    for r in range(5):
+        for c in range(4):
+            if t[r][c] is None:
+                continue
+            flow[(r, c)] = (0, 1) if r < 2 and c < 3 else (1, 0) if c == 3 and r < 3 else (0, -1)
+    return t, flow
+
+
+def test_flow_gravity_runs_along_the_snake_and_refills_at_its_start():
+    from bot.solver import gravity
+    t, flow = _snake_flow()
+    s = State(t, flow=flow)
+    s.t[4][1] = EMPTY                          # a hole in the bottom row: its right neighbour slides in
+    gravity(s)
+    assert s.t[4][1] == 1 and s.t[4][2] == 2   # the row slides left into the hole
+    assert s.t[4][3] == UNKNOWN                # (4,3) has no predecessor: a new piece enters there
+    assert s.t[4][0] == 3                      # pieces left of the hole stay
+    s.t[1][3] = EMPTY                          # a hole in the passage: the top rows run along the snake
+    gravity(s)
+    # (1,3) is fed from above first (the predecessor in line), then row 0 slides right into (0,3)
+    assert s.t[1][3] == 3 and s.t[0][3] == 2 and s.t[0][1] == 0 and s.t[0][0] == UNKNOWN
+
+
+def test_flow_item_leaves_at_the_exit_and_progress_counts_steps():
+    from bot.solver import ITEM
+    t, flow = _snake_flow()
+    t[3][1], t[3][0] = ITEM, 2
+    t[2][3], t[1][3], t[4][3] = 3, 3, 0
+    s = State(t, flow=flow)
+    # removing the piece left of the item lets it slide to the exit cell (3,0) and leave the board
+    s.t[3][0] = EMPTY
+    from bot.solver import Events, _collect_items, _item_depth, gravity
+    depth = _item_depth(s)
+    gravity(s)
+    ev = Events()
+    _collect_items(s, ev, depth)
+    assert ev.drop == 1
