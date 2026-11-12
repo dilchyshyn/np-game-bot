@@ -50,6 +50,9 @@ def main() -> None:
                          "(1 = перед останнім ходом: раніше нові фішки згори ще можуть допомогти)")
     ap.add_argument("--untyped-specials", action="store_true",
                     help="дозволити ходи зі спецфішкою нерозпізнаного типу (за замовчуванням ні: це може бути хибне розпізнавання)")
+    ap.add_argument("--boost-stuck-min", type=int, default=4,
+                    help="рукавиця «коли застряг» — лише якщо дає щонайменше стільки одиниць цілі "
+                         "(2026-11-12: два аперкоти по +2 желе за 3 ходи — марнування)")
     ap.add_argument("--boost-stuck", type=int, default=3,
                     help="рукавиця раніше: якщо стільки підказок поспіль не просувають ціль, а рукавиця "
                          "просуває (напр. желе лише в бічних стовпчиках), 0 = лише в кінці рівня")
@@ -179,7 +182,7 @@ def main() -> None:
         stuck = stuck + 1 if goal.known() and goal_units(move.events, goal) == 0 else 0
         if args.boosters and use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say,
                                        stuck):
-            stuck = 0
+            stuck = -2      # the next "stuck" glove needs 5 fruitless hints, not 3
             continue
         left_s = "" if left is None else (f"  [лишилось {left} с]" if timed else f"  [лишилось ходів: {left}]")
         if move.wins:
@@ -280,7 +283,7 @@ def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, 
         # the last move would waste the level (user, 2026-11-12)
         counts = read_counts(frame)
         g = best_glove(state, goal, {k: v or 0 for k, v in counts.items()})
-        if g:
+        if g and goal_units(g[3], goal) >= args.boost_stuck_min:
             glove, cell = g[0], g[1]
             say(f"Рукавиця: {NAMES[glove]} на {cell}  ({stuck} підказок поспіль не просувають ціль, "
                 f"а вона дає {goal_units(g[3], goal)}; цього типу лишилось {counts[glove]})")
