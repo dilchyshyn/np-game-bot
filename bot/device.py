@@ -239,11 +239,25 @@ def safe_swipe_points(p1, p2, width: int, pitch: float):
     return p1, p2
 
 
+def swipe_cmd(p1: tuple[int, int], p2: tuple[int, int]) -> str:
+    """A finger-like swipe: press, hold 0.12 s, move in three steps, release. On 2026-11-12 the game
+    ignored a plain `input swipe` twice in a row (no animation, no move spent; both times the game's
+    own idle hint was pulsing), while this gesture for the same move was taken at once. Each `input`
+    call takes ~0.1-0.2 s on the phone, so the whole gesture lasts about a second."""
+    (x1, y1), (x2, y2) = p1, p2
+    steps = [f"input motionevent MOVE {round(x1 + (x2 - x1) * k)} {round(y1 + (y2 - y1) * k)}"
+             for k in (0.3, 0.6, 1.0)]
+    return "; ".join([f"input motionevent DOWN {x1} {y1}", "sleep 0.12", *steps, "sleep 0.05",
+                      f"input motionevent UP {x2} {y2}"])
+
+
 def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int], ms: int = 0) -> None:
     if p1 == p2:                                       # tap (activates a special piece)
         cmd = f"input tap {p1[0]} {p1[1]}"
+    elif ms:                                           # plain fast swipe (old way), kept for a retry
+        cmd = f"input swipe {p1[0]} {p1[1]} {p2[0]} {p2[1]} {ms}"
     else:
-        cmd = f"input swipe {p1[0]} {p1[1]} {p2[0]} {p2[1]} {ms or cfg.swipe_ms}"
+        cmd = swipe_cmd(p1, p2)
     code = _shell(cfg).run(cmd)
     if code != 0:
         raise DeviceError(f"{cmd}: код {code}")

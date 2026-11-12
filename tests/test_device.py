@@ -76,3 +76,11 @@ def test_wait_stable_strict_gives_none_on_a_board_that_keeps_moving(monkeypatch)
     cfg.stable_timeout = 0.05
     assert device.wait_stable(cfg, strict=True) is None
     assert device.wait_stable(cfg) is not None
+
+
+def test_swipe_is_a_held_finger_gesture():
+    from bot.device import swipe_cmd
+    cmd = swipe_cmd((735, 2004), (860, 2004))
+    assert cmd.startswith("input motionevent DOWN 735 2004; sleep 0.12;")
+    assert cmd.endswith("input motionevent UP 860 2004")
+    assert "MOVE 860 2004" in cmd
