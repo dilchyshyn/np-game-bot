@@ -48,9 +48,10 @@ def main() -> None:
                     help="глибина на рівнях на час (0 = як --depth; пошук ≤0.5 с, скриншот довший)")
     ap.add_argument("--boosters", action="store_true",
                     help="дозволити рукавиці: їх мало і вони на акаунт, тож лише в кінці рівня, коли без них програш")
-    ap.add_argument("--boost-moves", type=int, default=1,
+    ap.add_argument("--boost-moves", type=int, default=3,
                     help="рукавиці — лише коли лишилось стільки ходів чи менше і без них рівень не виграти "
-                         "(1 = перед останнім ходом: раніше нові фішки згори ще можуть допомогти)")
+                         "(user 2026-11-12: if the moves can finish, no gloves; if they can't, use them — "
+                         "deciding only before the last move was too late)")
     ap.add_argument("--untyped-specials", action="store_true",
                     help="дозволити ходи зі спецфішкою нерозпізнаного типу (за замовчуванням ні: це може бути хибне розпізнавання)")
     ap.add_argument("--boost-stuck-min", type=int, default=4,
