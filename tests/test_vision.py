@@ -196,6 +196,10 @@ def test_white_tile_layers_add_hits():
 @pytest.mark.parametrize("name, left", [
     ("a_level23.png", {"ice": 37}), ("a_level24.png", {"jelly": 63}), ("a_timed.png", {"blocks": 31}),
     ("a_walls.png", {"drop": 2}), ("a_tiles.png", {"ice": 22}),
+    # three digits fill the badge and cut its outline: "134" used to read as "3"
+    ("a_badge3.png", {"ice": 134}),
+    # "128": the clipped 8 is not readable; unknown beats the old wrong "2"
+    ("a_badge3_cut.png", {}),
 ])
 def test_goal_counters(name, left):
     img, cfg, _, _ = load(name)

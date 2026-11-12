@@ -40,28 +40,52 @@ def _badge_templates() -> np.ndarray:
 def read_badges(hsv: np.ndarray) -> list[tuple[float, float, int | None]]:
     """Counter badges in the goal panel crop → (centre x, centre y, number or None if unreadable)."""
     m = cv2.morphologyEx(cv2.inRange(hsv, *BADGE), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-    n, _, st, _ = cv2.connectedComponentsWithStats(m, 8)
+    n, lab0, st, _ = cv2.connectedComponentsWithStats(m, 8)
     out = []
     t = _badge_templates()
     for i in range(1, n):
         x, y, w, h, _ = st[i]
         if w < 20 or h < 20 or abs(w - h) > 0.35 * max(w, h):
             continue
-        crop = hsv[y:y + h, x:x + w]
-        white = ((crop[..., 1] < 70) & (crop[..., 2] > 200)).astype(np.uint8)
+        # three-digit numbers fill the circle: the outer glyphs cut the badge outline and touch the
+        # white panel behind it, so keep only white inside the badge's enclosing circle
+        (ccx, ccy), _ = cv2.minEnclosingCircle(np.argwhere(lab0 == i)[:, ::-1].astype(np.float32))
+        r = max(w, h) / 2                               # the enclosing circle overshoots a ragged blob
+        ccy = y + h / 2                                 # digits never reach the top/bottom of the circle
+        x, y = int(ccx - r), int(ccy - r)
+        w = h = int(2 * r) + 1
+        x0, y0 = max(x, 0), max(y, 0)
+        crop = hsv[y0:y + h, x0:x + w]
+        disk = np.zeros(crop.shape[:2], np.uint8)
+        cv2.circle(disk, (round(ccx - x0), round(ccy - y0)), max(int(r) - 1, 1), 1, -1)
+        white = ((crop[..., 1] < 70) & (crop[..., 2] > 200) & (disk > 0)).astype(np.uint8)
+        x, y = x0, y0
         k, lab, st2, _ = cv2.connectedComponentsWithStats(white, 8)
         glyphs = []
         for j in range(1, k):
             gx, gy, gw, gh, ga = st2[j]
-            if gh < 0.3 * h or ga < 8 or gx == 0 or gy == 0 or gx + gw >= w or gy + gh >= h:
+            if not 0.3 * h <= gh <= 0.8 * h or ga < 8 or gw > 0.6 * w:
                 continue
             g = (lab[gy:gy + gh, gx:gx + gw] == j).astype(np.uint8) * 255
-            glyphs.append((gx, cv2.resize(g, (16, 24), interpolation=cv2.INTER_AREA).astype(np.float32) / 255))
+            ys, xs = np.nonzero(lab == j)                   # clipped by the circle: matched less strictly
+            cut = bool((np.hypot(xs - (ccx - x0), ys - (ccy - y0)) > r - 3).any())
+            vs = [g]
+            full = round(0.34 * h)                      # width of a wide digit (2-9, 0)
+            if cut and gw < full:                       # also try it padded back to full width on the cut side
+                pad = np.zeros((gh, full), np.uint8)
+                if gx + gw / 2 > ccx - x0:
+                    pad[:, :gw] = g
+                else:
+                    pad[:, full - gw:] = g
+                vs.append(pad)
+            glyphs.append((gx, cut, [cv2.resize(v, (16, 24), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+                                     for v in vs]))
         digits = ""
-        for _, g in sorted(glyphs, key=lambda q: q[0]):
-            d = np.abs(t - g).mean(axis=(1, 2))
+        for _, cut, vs in sorted(glyphs, key=lambda q: q[0]):
+            d = np.min([np.abs(t - g).mean(axis=(1, 2)) for g in vs], axis=0)
             kk = int(np.argmin(d))
-            if d[kk] > 0.15:
+            second = np.partition(d, 1)[1]
+            if d[kk] > 0.15 and not (cut and d[kk] < 0.25 and second - d[kk] > 0.12):
                 digits = ""
                 break
             digits += str(kk)
