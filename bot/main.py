@@ -207,7 +207,8 @@ def main() -> None:
             moves_done += 1
         else:
             # the board may have shifted while waiting for a confirmation: swipe only on the board hinted
-            if args.confirm and state_of(screenshot(cfg)) != state.key():
+            # (one odd frame is not a change: the game's idle-hint pulse can flip a cell for a frame)
+            if args.confirm and not any(state_of(screenshot(cfg)) == state.key() for _ in range(4)):
                 say("Поле змінилося, поки чекав підтвердження — хід не роблю, рахую заново.")
                 continue
             swipe(cfg, *safe_swipe_points(grid.center(*move.a), grid.center(*move.b), frame.shape[1], grid.pitch))
