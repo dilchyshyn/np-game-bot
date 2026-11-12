@@ -13,7 +13,7 @@ Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova
 - **Next (in order):**
   1. User plays one level **following the bot's hints** (`--dry-run --boosters`, hint picture `debug/latest.png`: red arrow = swipe from tail to head, red circle = tap a special; open it with `xdg-open`). Then analyse the run log (`debug/run_<ts>/log.txt` + frames; `tools.replay <run dir copied as *.stable>` compares the simulator with what happened).
   2. If the hints hold up: live `--max-moves 1` → 3 → 10 → full level, only with the user's go-ahead each time.
-  3. Later: Monte Carlo refills (biggest strength gain), dome dispenser.
+  3. Later: dome dispenser. Monte Carlo refills were tried (2026-11-12, `solver.mc_best_move`, off by default, `--mc SECONDS`): `tools.bench` (recorded boards played 6 moves with seeded random refills) — mode "full" 787 vs plain 854 goal units (13 boards × 3 seeds), mode "luck" 1949 vs 1912, wins 9 vs 9 (6 boards × 8 seeds), and "luck" lost 2 of 8 sure wins on `run_20261112_012808/0007`. No gain → plain search stays. Tag `old-search` = last commit before it.
 - Stability: the game pulses its own move hint when the player idles and portals glow (0.5–1.7 % of the board keeps changing) → diff < `stable_diff` 1.5 % needs 2 equal recognised states, < `stable_diff_noisy` 2.5 % needs 3. Second dry run (2026-11-12): user won a jelly level following the hints (`debug/run_20261112_011307/`).
 - Stopping the bot: `kill -INT <pid>`; find it with `pgrep -f "m bot.main --dry-r[u]n"` (the bracket keeps pgrep from matching its own shell).
 - Not modelled: dome dispenser (known next item), Monte Carlo refills; ball combos are approximate.
@@ -71,6 +71,7 @@ Environment: Fedora/Wayland, Python 3.15 in `.venv` (deps: opencv-python-headles
 - `bot/solver.py` — `State` (`t` content, `ov` layers, `hp` blocker strength, `jelly`), `simulate`/`resolve`/`gravity`, beam search `best_move(depth=3, beam=8, moves_left=…)` (whole decision ≈0.55 s on a recorded frame), scoring `Events.value(goal, final)`; deeper levels use `Goal.after(events)`; a move completing all counted goals gets `V_WIN`. Rule switches: `LOCKING`, `SQUARES`.
 - `bot/main.py` — loop; swipes only when `screen.classify_screen` says `game`; stops for good on a dialog (lost level) and when the board is unchanged after a swipe. Skips moves touching an untyped `SPECIAL` (possible misread; `--untyped-specials` allows them). Gloves only with `--boosters`, when ≤ `--boost-moves` (1: before the last move — on `151737/0076`, 2 moves left, the search wanted a hook but the human won with lucky refills) moves are left, the moves alone can't win (`solver.win_line`) and `solver.glove_plan` (beam search over glove sequences; a glove may set up a combo) finds gloves + the remaining moves that win. User (2026-11-11): spend as many gloves as needed, but only as a last resort (`--boost-max`, default 0 = no cap).
 - `bot/digits.py` (moves/timer), `bot/boosters.py` (glove buttons and counts).
+- `tools/bench.py` — offline policy benchmark: recorded boards played forward with seeded random refills (`--only plain,full,luck`).
 - `tools/replay.py` — finds the human move between stable states, compares simulated vs. real board on known cells, lists top mismatches.
 
 ## Simulator rules

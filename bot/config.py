@@ -36,6 +36,8 @@ class Config:
     # --- пошук ходу ---
     depth: int = 3                # на скільки ходів уперед рахувати
     beam: int = 8                 # скільки найкращих ходів розгортати на кожному рівні
+    mc_budget: float = 0.0        # seconds of Monte Carlo refills per decision (0 = plain search; bench: no gain)
+    mc_top: int = 6               # candidates of the plain search re-scored by Monte Carlo
 
 
 def load_config(path: str | Path | None = None) -> Config:

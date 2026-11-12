@@ -332,3 +332,32 @@ def test_special_cannot_swap_with_item():
     assert simulate(s, (1, 0), (1, 1)) is None
     assert simulate(s, (1, 1), (1, 0)) is None
     assert simulate(s, (1, 1), (1, 1)) is not None          # tapping the propeller still works
+
+
+def _mc_board():
+    """Diagonal stripes (no match anywhere) plus two ways to line up three purples."""
+    t = [[(r * 3 + c) % 4 for c in range(6)] for r in range(6)]
+    t[5][0] = t[5][1] = t[4][2] = 4          # swap (4,2)-(5,2): bottom row 4 4 4
+    t[0][0] = t[0][1] = t[1][2] = 4          # swap (0,2)-(1,2): top row 4 4 4
+    return State(t)
+
+
+def test_monte_carlo_refills_are_random_colours_and_respect_the_budget():
+    import time
+    from bot import solver
+    from bot.solver import mc_best_move
+    s = _mc_board()
+    assert len(find_moves(s)) >= 2
+    start = time.monotonic()
+    m = mc_best_move(s, Goal(), depth=2, beam=4, budget=0.3, seed=1)
+    assert m is not None and m.samples >= 2
+    assert time.monotonic() - start < 1.5
+    assert solver._REFILL is None                              # the plain search stays deterministic
+    assert UNKNOWN in [v for row in simulate(s, m.a, m.b)[0].t for v in row]
+
+
+def test_monte_carlo_returns_a_sure_win_at_once():
+    from bot.solver import mc_best_move
+    g = Goal(colors={4}, left={"purple": 3})
+    m = mc_best_move(_mc_board(), g, depth=2, beam=4, moves_left=5, budget=5.0)
+    assert m.wins and m.samples == 0

@@ -213,6 +213,7 @@ class Move:
     score: float = 0.0        # з урахуванням наступних ходів
     after: State | None = None
     wins: bool = False        # completes every goal (only when all remaining counts are known)
+    samples: int = 0          # Monte Carlo samples per candidate (`mc_best_move`), 0 = plain search
 
 
 def _is_color(v) -> bool:
@@ -295,6 +296,11 @@ def _falls(s: State, r: int, c: int) -> bool:
         and not (v == CONE and not CONE_FALLS)
 
 
+# Monte Carlo: when set, a new piece from above gets a colour from this callable instead of UNKNOWN
+# (`mc_best_move` only; the plain search keeps refills unknown so nothing is assumed to match).
+_REFILL = None
+
+
 def gravity(s: State) -> None:
     """Pieces fall straight down. The top cell of a segment is refilled with UNKNOWN, unless it is
     a portal entry: then it takes the piece from the portal exit (bottom of another column), which
@@ -320,8 +326,8 @@ def gravity(s: State) -> None:
                         moved = True
                     continue                               # under a blocker the cell stays empty
                 src = feeds.get((r2 + 1, c))               # top of the segment
-                if src is None:
-                    t[r][c] = UNKNOWN                      # a new piece drops in from above
+                if src is None:                            # a new piece drops in from above
+                    t[r][c] = UNKNOWN if _REFILL is None else _REFILL()
                     moved = True
                 elif _falls(s, *src):
                     t[r][c], t[src[0]][src[1]] = t[src[0]][src[1]], EMPTY
@@ -624,6 +630,12 @@ V_WIN = 1000.0     # a move that completes every goal (all counts known) beats a
 
 def best_move(s: State, goal: Goal | None = None, depth: int = 2, beam: int = 8,
               exclude: set[tuple[Cell, Cell]] = frozenset(), moves_left: int | None = None) -> Move | None:
+    moves = ranked_moves(s, goal, depth, beam, exclude, moves_left)
+    return max(moves, key=lambda m: m.score) if moves else None
+
+
+def ranked_moves(s: State, goal: Goal | None = None, depth: int = 2, beam: int = 8,
+                 exclude: set[tuple[Cell, Cell]] = frozenset(), moves_left: int | None = None) -> list[Move]:
     """Best move looking `depth` moves ahead (beam search of width `beam`).
 
     `moves_left` (from the counter) bounds the look-ahead: plans beyond the last move are worthless,
@@ -635,7 +647,7 @@ def best_move(s: State, goal: Goal | None = None, depth: int = 2, beam: int = 8,
         depth = max(1, min(depth, moves_left))
     moves = [m for m in find_moves(s, goal, final=moves_left == 1) if (m.a, m.b) not in exclude]
     if not moves:
-        return None
+        return []
     counted = goal.counted()
     for m in moves:
         m.wins = counted and not goal.after(m.events).known()
@@ -650,7 +662,73 @@ def best_move(s: State, goal: Goal | None = None, depth: int = 2, beam: int = 8,
                             moves_left=None if moves_left is None else moves_left - 1)
             if nxt:
                 m.score = m.value + FUTURE * nxt.score
-    return max(moves, key=lambda m: m.score)
+    return moves
+
+
+def _colours_on(s: State) -> list[int]:
+    cols = sorted({v for row in s.t for v in row if _is_color(v)})
+    return cols or list(range(5))
+
+
+def mc_best_move(s: State, goal: Goal | None = None, depth: int = 2, beam: int = 8,
+                 exclude: set[tuple[Cell, Cell]] = frozenset(), moves_left: int | None = None,
+                 budget: float = 1.5, top: int = 6, seed: int | None = None, mode: str = "luck") -> Move | None:
+    """Like `best_move`, but the `top` best candidates of the plain search are re-scored by Monte
+    Carlo: new pieces from above get random colours (uniform over the colours on the board), so
+    lucky cascades and what the next move can do on the refilled board are counted on average.
+    Samples go round-robin over the candidates until `budget` seconds are spent; each sample is the
+    move's own value plus FUTURE x the best next move (plain one-move search) on the sampled board.
+    A move that wins for sure (all counts known) is returned at once.
+
+    mode "full": each sample = move value + FUTURE x best next move on the sampled board (replaces the
+    plain score, so the look-ahead shrinks to two moves). mode "luck": the plain depth-`depth` score
+    is kept and only the expected extra worth of the move itself (lucky cascades, a chance to win
+    now) is added: score = plain score + mean(sampled value) - value with unknown refills."""
+    import random
+    import time
+    global _REFILL
+    goal = goal or Goal()
+    deadline = time.monotonic() + budget
+    moves = ranked_moves(s, goal, depth, beam, exclude, moves_left)
+    if not moves:
+        return None
+    moves.sort(key=lambda m: m.score, reverse=True)
+    if moves[0].wins or budget <= 0 or len(moves) == 1:
+        return moves[0]
+    cands = moves[:top]
+    rng = random.Random(seed)
+    cols = _colours_on(s)
+    final = moves_left == 1
+    counted = goal.counted()
+    ahead = mode == "full" and depth > 1 and (moves_left is None or moves_left > 1)
+    sums = [0.0] * len(cands)
+    n = 0
+    try:
+        while time.monotonic() < deadline or n < 2:
+            for i, m in enumerate(cands):
+                _REFILL = lambda: rng.choice(cols)
+                res = simulate(s, m.a, m.b)
+                _REFILL = None
+                if res is None:
+                    continue
+                after, ev = res
+                v = ev.value(goal, final)
+                g2 = goal.after(ev)
+                if counted and not g2.known():
+                    v += V_WIN
+                elif ahead:
+                    nxt = best_move(after, g2, 1, beam, moves_left=None if moves_left is None else moves_left - 1)
+                    if nxt:
+                        v += FUTURE * nxt.score
+                sums[i] += v
+            n += 1
+    finally:
+        _REFILL = None
+    for m, total in zip(cands, sums):
+        m.score = total / n if mode == "full" else m.score + total / n - m.value
+    best = max(cands, key=lambda m: m.score)
+    best.samples = n
+    return best
 
 
 def goal_units(ev: Events, g: Goal) -> int:

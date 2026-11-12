@@ -22,7 +22,7 @@ from .digits import read_counter
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
 from .screen import classify_screen, is_timed
-from .solver import best_move, glove_plan, untyped_special_moves
+from .solver import best_move, glove_plan, mc_best_move, untyped_special_moves
 
 
 def main() -> None:
@@ -31,6 +31,9 @@ def main() -> None:
     ap.add_argument("--target", default="", help="ціль рівня через кому: red,yellow,green,blue,purple,ice,jelly,blocks")
     ap.add_argument("--max-moves", type=int, default=0, help="зупинитися після N ходів (0 = без ліміту)")
     ap.add_argument("--depth", type=int, default=0, help="глибина перебору (за замовчуванням з конфігу)")
+    ap.add_argument("--mc", type=float, default=None,
+                    help="секунд на випадкові нові фішки згори (Монте-Карло) на хід; 0 = вимкнути "
+                         "(за замовчуванням 0 — вимкнено: в офлайн-тесті не дало виграшу; на рівнях на час завжди вимкнено)")
     ap.add_argument("--timed-depth", type=int, default=0,
                     help="глибина на рівнях на час (0 = як --depth; пошук ≤0.5 с, скриншот довший)")
     ap.add_argument("--boosters", action="store_true",
@@ -50,6 +53,7 @@ def main() -> None:
     cfg = load_config()
     depth = args.depth or cfg.depth
     timed_depth = args.timed_depth or depth
+    mc_budget = cfg.mc_budget if args.mc is None else args.mc
     fixed_goal = parse_targets(args.target) if args.target else None
     debug = ROOT / "debug"
     debug.mkdir(exist_ok=True)
@@ -119,8 +123,12 @@ def main() -> None:
         left = read_counter(frame, timed)
         # a wrong swap costs a move: skip cells that are "some special" of unknown type (maybe a misread)
         exclude = frozenset() if args.untyped_specials else untyped_special_moves(state)
-        move = best_move(state, goal, timed_depth if timed else depth, cfg.beam, exclude,
-                         moves_left=None if timed else left)
+        if timed or mc_budget <= 0:     # timed levels: the clock runs while the bot thinks
+            move = best_move(state, goal, timed_depth if timed else depth, cfg.beam, exclude,
+                             moves_left=None if timed else left)
+        else:
+            move = mc_best_move(state, goal, depth, cfg.beam, exclude, moves_left=left,
+                                budget=mc_budget, top=cfg.mc_top)
         cv2.imwrite(str(debug / "latest.png"), draw(frame, grid, state, move))
         if move is None:
             say("Ходів немає — чекаю…")
@@ -132,6 +140,8 @@ def main() -> None:
         left_s = "" if left is None else (f"  [лишилось {left} с]" if timed else f"  [лишилось ходів: {left}]")
         if move.wins:
             left_s += "  [цей хід завершує рівень]"
+        if move.samples:
+            left_s += f"  [випадкових варіантів: {move.samples}]"
         say(f"Хід {moves_done + 1}: {move.a} → {move.b}  оцінка {move.score:.0f}{left_s} "
               f"(згорить {ev.cleared}, лід {ev.ice}, желе {ev.jelly}, удари по блоках {ev.hits})")
 
