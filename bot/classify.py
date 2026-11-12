@@ -12,7 +12,7 @@ import numpy as np
 
 from .config import Config
 from .grid import Grid
-from .solver import BALL, BLOCK, BOMB, CAGE, CONE, EMPTY, ICE, ITEM, OUT, PROP, ROCKET_H, ROCKET_V, SPECIAL, State
+from .solver import BALL, BLOCK, BOMB, CAGE, CONE, EMPTY, ICE, ICE2, ITEM, OUT, PROP, ROCKET_H, ROCKET_V, SPECIAL, State
 
 PIECE_HUES = (((0, 5), (174, 179)), ((18, 29),), ((66, 77),), ((108, 119),), ((132, 149),))
 JELLY = ((6, 17),)
@@ -20,6 +20,10 @@ CAGE_H = ((36, 53),)
 ICE_RING = ((90, 101),)
 ICE_RING_LIGHT = ((96, 107),)  # Android build renders the ice rim bluer
 ICE_BODY = ((96, 107),)
+# thick (2-hit) ice: its rim is paler than cracked ice — mean saturation of the saturated rim pixels
+# of hue 90-107 (light theme, level 45): thick 0.53-0.55 × 255, cracked 0.59-0.61
+ICE2_HUE = ((90, 107),)
+ICE2_SAT_MAX = 0.57 * 255
 PINK = ((164, 171),)            # pink block (level 26), between purple and the upper red band
 
 
@@ -31,12 +35,20 @@ class Feat:
         self.n = max(len(px), 1)
         sat = px[(px[:, 1] > cfg.s_min) & (px[:, 2] > cfg.v_min)]
         self.hist = np.bincount(sat[:, 0], minlength=180)
+        self.sat = sat
         self.white = float(((px[:, 1] < 60) & (px[:, 2] > 150)).mean()) if len(px) else 0.0
         self.blank = float(((px[:, 1] < 30) & (px[:, 2] > 220)).mean()) if len(px) else 0.0
         self.dark = float((px[:, 2] < cfg.bg_v_max).mean()) if len(px) else 1.0
 
     def frac(self, bands) -> float:
         return float(sum(self.hist[lo:hi + 1].sum() for lo, hi in bands)) / self.n
+
+    def mean_s(self, bands) -> float:
+        """Mean saturation of the saturated pixels within the hue bands (0 if none)."""
+        m = np.zeros(len(self.sat), bool)
+        for lo, hi in bands:
+            m |= (self.sat[:, 0] >= lo) & (self.sat[:, 0] <= hi)
+        return float(self.sat[m, 1].mean()) if m.any() else 0.0
 
 
 def cell_feats(hsv: np.ndarray, cx: int, cy: int, pitch: float, cfg: Config) -> tuple[Feat, Feat]:
@@ -69,7 +81,8 @@ def classify_patch(cen: Feat, ring: Feat, light: bool = False) -> tuple[int | No
     fr = [cen.frac(b) for b in PIECE_HUES]
     best = int(np.argmax(fr))
     if fr[best] > (0.35 if cage else 0.6):
-        return best, (CAGE if cage else 0) | (ICE if ice else 0), jelly, 0, False
+        thick = ice and light and ring.mean_s(ICE2_HUE) < ICE2_SAT_MAX
+        return best, (CAGE if cage else 0) | (ICE if ice else 0) | (ICE2 if thick else 0), jelly, 0, False
     if cen.frac(ICE_BODY) > 0.5:
         return BLOCK, 0, jelly, 1, True                       # брила льоду
     if cen.white > 0.1 and cen.dark > 0.15:

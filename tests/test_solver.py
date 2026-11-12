@@ -417,3 +417,15 @@ def test_flow_item_leaves_at_the_exit_and_progress_counts_steps():
     ev = Events()
     _collect_items(s, ev, depth)
     assert ev.drop == 1
+
+
+def test_thick_ice_cracks_first_and_a_crate_shields_the_ice():
+    # user (level 45): thick ice = 2 hits, a crate on thick ice = 3 (the crate takes the first hit)
+    from bot.solver import ICE2
+    # row 0: R R Y R  -> swipe (0,2)<->(1,2) makes R R R on row 0
+    s = State([[R, R, Y, R], [G, B, R, G]],
+              ov=[[ICE | ICE2, CAGE | ICE | ICE2, 0, 0], [0, 0, 0, 0]])
+    after, ev = simulate(s, (0, 2), (1, 2))
+    assert after.ov[0][0] == ICE                  # thick ice cracked, not gone
+    assert after.ov[0][1] == ICE | ICE2           # the crate took the hit, ice untouched
+    assert ev.ice == 1

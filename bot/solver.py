@@ -51,6 +51,10 @@ COLORS = ("red", "yellow", "green", "blue", "purple")
 
 ICE = 1
 CAGE = 2
+# thick ice (always set together with ICE): 2 hits, the first one cracks it (user, level 45: a smooth
+# full rim = 2 hits, a thin ragged rim = 1; the goal badge counts hits: 64 thick cells + 3 under crates
+# = 134). A crate (green cage) on ice takes the first hit itself (user: crate on thick ice = 3 hits).
+ICE2 = 4
 # layers that lock the piece in place (can't swap, doesn't fall)
 LOCKING = CAGE
 # 2x2 squares count as a match
@@ -434,6 +438,13 @@ def _hit_blocks(s: State, cells: set[Cell], ev: Events) -> None:
                 ev.ice += 1
 
 
+def _crack_ice(s: State, r: int, c: int, ev: "Events") -> None:
+    """One hit on the ice of a cell: thick ice cracks (stays as 1-hit ice), thin ice goes. Each hit
+    is one unit of the ice goal."""
+    ev.ice += 1
+    s.ov[r][c] &= ~ICE2 if s.ov[r][c] & ICE2 else ~ICE
+
+
 def _blast(s: State, cells, ev: Events, jelly: bool, chain: list) -> None:
     """A special's effect on a set of cells (not a match: no damage to neighbours)."""
     for r, c in cells:
@@ -443,9 +454,8 @@ def _blast(s: State, cells, ev: Events, jelly: bool, chain: list) -> None:
         if jelly and BLAST_JELLY and not s.jelly[r][c] and v != BLOCK:
             s.jelly[r][c] = True
             ev.jelly += 1
-        if s.ov[r][c] & ICE:
-            s.ov[r][c] &= ~ICE
-            ev.ice += 1
+        if s.ov[r][c] & ICE and not s.ov[r][c] & CAGE:
+            _crack_ice(s, r, c, ev)
         if v == CONE:
             s.t[r][c] = EMPTY
             ev.hits += 1
@@ -619,11 +629,13 @@ def resolve(s: State, ev: Events, origin: tuple[Cell, Cell] | None = None) -> No
             for r, c in grp:
                 ev.colors[s.t[r][c]] += 1
                 ev.cleared += 1
-                if s.ov[r][c] & ICE:
-                    ev.ice += 1
-                if s.ov[r][c] & CAGE:
+                ov = s.ov[r][c]
+                if ov & CAGE:                        # the crate takes the hit, ice under it stays
                     ev.cage += 1
-                s.t[r][c], s.ov[r][c] = EMPTY, 0
+                    s.ov[r][c] = ov & ~CAGE
+                elif ov & ICE:
+                    _crack_ice(s, r, c, ev)
+                s.t[r][c] = EMPTY
             _hit_blocks(s, grp, ev)
             if shape in V_CREATE:
                 at = next((x for x in (origin or ()) if x in grp), min(grp)) if first else min(grp)

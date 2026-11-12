@@ -247,3 +247,14 @@ def test_caged_rocket_is_locked():
     img, cfg, g, s = load("a_caged_rocket.png")
     assert s.t[5][4] == ROCKET_H and s.ov[5][4] & CAGE
     assert not any((5, 4) in (m.a, m.b) for m in find_moves(s))
+
+
+@pytest.mark.parametrize("name, thin, thick", [("a_badge3.png", 0, 64), ("a_ice_cracked.png", 9, 3)])
+def test_thick_and_cracked_ice(name, thin, thick):
+    # level 45 (user): smooth rim = 2 hits, ragged rim = 1; thin + 2 × thick = the goal badge (15 on the
+    # cracked frame; 134 on the first one = 128 + 6 under the three crates)
+    from bot.solver import ICE, ICE2
+    s = load(name)[3]
+    cells = [s.ov[r][c] for r in range(s.R) for c in range(s.C)]
+    assert sum(1 for v in cells if v & ICE and not v & ICE2) == thin
+    assert sum(1 for v in cells if v & ICE2) == thick
