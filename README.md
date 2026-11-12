@@ -158,15 +158,27 @@ move, `q` + Enter to quit, or just make a move yourself on the phone: the bot no
 again. Instead of Enter you can create the file `debug/go` (e.g. `touch debug/go`). Gloves are only
 shown in this mode; tap them yourself.
 
-### Live mode (the bot moves by itself): only one live move tested so far!
+### Live mode (the bot moves by itself)
 
 ```bash
-.venv/bin/python -m bot.main --max-moves 1 --boosters
+.venv/bin/python -m bot.main --max-moves 100 --boosters
 ```
 
-`--max-moves 1` means: make one move and stop. Raise it step by step (1 → 3 → 10) and keep an eye
-on the screen. If a level is lost, the bot stops and never starts a new attempt. Between levels it
-does not tap "Next"; you open the next level yourself.
+Tested on 7 levels (Nov 12): the bot played them alone, ~7-8 s per move. `--max-moves N` stops after
+N moves in total (over all levels). Keep an eye on the screen. If a level is lost, the bot stops and
+never starts a new attempt. Between levels it does not tap anything: on the win screen tap
+"До головного меню", then "Грати", and the bot picks up the next level by itself.
+
+If a swipe is ignored by the game (board and move counter unchanged) the bot repeats it once; if
+the board still does not change, it stops. Stop it any time with Ctrl+C.
+
+### Testing one glove
+
+```bash
+.venv/bin/python -m tools.glove_test hook|jab|uppercut [--dry-run]
+```
+
+Shows where that glove would do the most for the goal and (without `--dry-run`) uses it once.
 
 ### Useful options
 
@@ -174,7 +186,8 @@ does not tap "Next"; you open the next level yourself.
 |---|---|
 | `--dry-run` | hints only, the bot taps nothing |
 | `--boosters` | allow glove hints |
-| `--boost-stuck 3` | suggest a glove if this many hints in a row make no progress on the goal (0 = only at the end of a level) |
+| `--boost-stuck 3` | use a glove if this many hints in a row make no progress on the goal (0 = only at the end of a level) |
+| `--boost-stuck-min 4` | ...but only if the glove gives at least this many goal units |
 | `--confirm` | show each move and make it only after Enter (or `debug/go`) |
 | `--max-moves N` | live mode: stop after N moves |
 | `--depth 3` | how many moves ahead to think (more = slower) |

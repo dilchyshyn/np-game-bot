@@ -26,8 +26,9 @@ On Windows use `.venv\Scripts\python` instead of `.venv/bin/python`.
 
 - **Never make live moves to test something.** Game attempts and moves are limited and a lost
   level is gone. Test offline on saved frames (`tests/data/`, `debug/run_*/`) and on the phone
-  only with `--dry-run`. Live mode (`--max-moves N`) only when the user explicitly asks for it,
-  starting with `--max-moves 1`.
+  only with `--dry-run` or `--confirm` (each move waits for Enter). Live mode
+  (`--max-moves N --boosters`) works (7 levels won on Nov 12), but only when the user asks for
+  it. Gloves are scarce (per account): `tools.glove_test` only on request.
 - Run `pytest -q` before every commit and commit only if it passes.
 - After any change to recognition (`bot/grid.py`, `bot/classify.py`), run `tests/test_vision.py`.
   To fix a misread board, add the frame to `tests/data/` with a test.
