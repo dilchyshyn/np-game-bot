@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import pickle
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import select
@@ -131,12 +132,34 @@ def main() -> None:
             d = min(d, 2)
         return st, goal, hidden, timed, left, d, exclude
 
-    def search(st, goal, timed, left, d, exclude):
+    def search(st, goal, timed, left, d, exclude, img=None, tag="main"):
         with solver_lock:
-            if timed or mc_budget <= 0:     # timed levels: the clock runs while the bot thinks
-                return best_move(st, goal, d, cfg.beam, exclude, moves_left=None if timed else left)
-            return mc_best_move(st, goal, depth, cfg.beam, exclude, moves_left=left,
-                                budget=mc_budget, top=cfg.mc_top)
+            # hang diagnostics: on 2026-11-12 the bot hung for minutes in the solver, most likely in a
+            # speculative search on a mid-animation frame that was never saved. A search running over
+            # 5 s now saves its frame and inputs (debug/run_*/slow_*.png + .pkl) for an offline repro.
+            watch = threading.Timer(5.0, dump_slow, (img, (st, goal, timed, left, d, exclude), tag))
+            watch.daemon = True
+            watch.start()
+            try:
+                if timed or mc_budget <= 0:     # timed levels: the clock runs while the bot thinks
+                    return best_move(st, goal, d, cfg.beam, exclude, moves_left=None if timed else left)
+                return mc_best_move(st, goal, depth, cfg.beam, exclude, moves_left=left,
+                                    budget=mc_budget, top=cfg.mc_top)
+            finally:
+                watch.cancel()
+
+    def dump_slow(img, inputs_, tag):
+        if run is None:
+            return
+        name = run / time.strftime(f"slow_%H%M%S_{tag}")
+        try:
+            if img is not None:
+                cv2.imwrite(str(name) + ".png", img, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            with open(str(name) + ".pkl", "wb") as f:
+                pickle.dump(inputs_, f)
+        except Exception as e:                  # diagnostics must never stop the bot
+            print(f"slow dump: {e}", file=sys.stderr)
+        say(f"Пошук ходу триває понад 5 с — зберіг кадр і стан: {name.name}.png/.pkl")
 
     def spec_key(seen, st, goal, timed, left, d, exclude):
         return (seen, describe(goal), tuple(sorted(goal.left.items())), frozenset(goal.done), timed, left, d,
@@ -161,7 +184,7 @@ def main() -> None:
         args_ = inputs(img, st, flow)
         key = spec_key(st.key(), *args_[:1], args_[1], *args_[3:])
         if key != spec["key"]:
-            spec["key"], spec["fut"] = key, thinker.submit(search, args_[0], args_[1], *args_[3:])
+            spec["key"], spec["fut"] = key, thinker.submit(search, args_[0], args_[1], *args_[3:], img=img, tag="spec")
 
     moves_done = 0
     last_player_move = None
@@ -301,7 +324,7 @@ def main() -> None:
         if spec["key"] == key:
             move = spec["fut"].result()         # searched on an identical frame while this one was taken
         else:
-            move = search(state, goal, timed, left, d, exclude)
+            move = search(state, goal, timed, left, d, exclude, img=frame)
         spec["key"], spec["fut"] = None, None
         t_think = time.monotonic()
         writer.submit(lambda f=frame, g=grid, st=state, m=move: cv2.imwrite(str(debug / "latest.png"),
