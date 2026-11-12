@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import select
 import sys
 import time
@@ -90,9 +91,25 @@ def main() -> None:
             with open(run / "log.txt", "a", encoding="utf-8") as f:
                 f.write(f"{time.strftime('%H:%M:%S')} [{step:04d}] {msg}\n")
 
+    last_recog = [None, None, None]          # img, grid, state of the last frame recognised
+
+    def recognise(img):
+        """Grid and state of a frame; the last one is cached (the stable frame from wait_stable was
+        recognised there already: ~0.2 s saved per move)."""
+        if last_recog[0] is not img:
+            g = detect_grid(img, cfg)
+            last_recog[:] = [img, g, classify_cells(img, g, cfg) if g else None]
+        return last_recog[1], last_recog[2]
+
     def state_of(img):
-        g = detect_grid(img, cfg)
-        return classify_cells(img, g, cfg).key() if g else None
+        st = recognise(img)[1]
+        return st.key() if st else None
+
+    # frames and hint pictures are written in the background (~0.15 s per move)
+    writer = ThreadPoolExecutor(1)
+
+    def save(path, img, png=1):
+        writer.submit(cv2.imwrite, str(path), img, [cv2.IMWRITE_PNG_COMPRESSION, png])
 
     moves_done = 0
     last_player_move = None
@@ -169,15 +186,16 @@ def main() -> None:
             time.sleep(1.5)
             continue
         last_screen = screen
-        grid = detect_grid(frame, cfg)
+        grid, state = recognise(frame)
         if grid is None:
             print("Поле не знайдено (меню/підказка/анімація) — чекаю…")
             time.sleep(1.5)
             continue
-        state = classify_cells(frame, grid, cfg)
+        seen_key = state.key()                  # the board as seen (before hidden jelly/ice is added)
+        state = state.copy()                    # reconcile_* below change it; the cached one stays
         step += 1
         if run:
-            cv2.imwrite(str(run / f"{step:04d}.png"), frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            save(run / f"{step:04d}.png", frame)
         goal = fixed_goal or read_goal(frame, cfg)
         reconcile_jelly(state, goal)            # jelly hidden under crates, judged by the badge count
         hidden = reconcile_ice(state, goal)     # ice hidden under blockers, judged by the badge count
@@ -220,7 +238,8 @@ def main() -> None:
             move = mc_best_move(state, goal, depth, cfg.beam, exclude, moves_left=left,
                                 budget=mc_budget, top=cfg.mc_top)
         t_think = time.monotonic()
-        cv2.imwrite(str(debug / "latest.png"), draw(frame, grid, state, move))
+        writer.submit(lambda f=frame, g=grid, st=state, m=move: cv2.imwrite(str(debug / "latest.png"),
+                                                                            draw(f, g, st, m)))
         if move is None:
             say("Ходів немає — чекаю…")
             time.sleep(2)
@@ -244,7 +263,7 @@ def main() -> None:
             go = debug / "go"
             go.unlink(missing_ok=True)
             print("Підтверди хід: Enter (або файл debug/go), q — вийти; або походи сам на телефоні.", flush=True)
-            answer = wait_confirm(go, lambda: state_of(screenshot(cfg)) != state.key())
+            answer = wait_confirm(go, lambda: state_of(screenshot(cfg)) != seen_key)
             if answer == "quit":
                 print("Зупинено за командою.")
                 return
@@ -256,7 +275,7 @@ def main() -> None:
             hinted = time.monotonic()
             changed = 0
             while changed < 2:     # wait for the player's move; one odd frame (a misread) is not a move
-                changed = changed + 1 if state_of(screenshot(cfg)) != state.key() else 0
+                changed = changed + 1 if state_of(screenshot(cfg)) != seen_key else 0
                 if not changed:
                     time.sleep(0.3)
             now = time.monotonic()
@@ -268,7 +287,7 @@ def main() -> None:
         else:
             # the board may have shifted while waiting for a confirmation: swipe only on the board hinted
             # (one odd frame is not a change: the game's idle-hint pulse can flip a cell for a frame)
-            if args.confirm and not any(state_of(screenshot(cfg)) == state.key() for _ in range(4)):
+            if args.confirm and not any(state_of(screenshot(cfg)) == seen_key for _ in range(4)):
                 say("Поле змінилося, поки чекав підтвердження — хід не роблю, рахую заново.")
                 continue
             pts = safe_swipe_points(grid.center(*move.a), grid.center(*move.b), frame.shape[1], grid.pitch)
@@ -279,7 +298,7 @@ def main() -> None:
                 f"жест {time.monotonic() - t_sw:.1f} с")
             time.sleep(0.5)
             settled = wait_stable(cfg, state_of, strict=True)
-            if (settled is not None and state_of(settled) == state.key() and not timed and left is not None
+            if (settled is not None and state_of(settled) == seen_key and not timed and left is not None
                     and read_counter(settled, False) == left):
                 # 2026-11-12: one live swipe got no reaction at all (no swap animation, counter kept):
                 # the game never took it, so no move was spent — send it once more, slower
@@ -287,7 +306,7 @@ def main() -> None:
                 swipe(cfg, *pts)
                 time.sleep(0.5)
                 settled = wait_stable(cfg, state_of, strict=True)
-            if settled is not None and state_of(settled) == state.key():
+            if settled is not None and state_of(settled) == seen_key:
                 # The game spends a move even on a swap that matches nothing (user, 2026-11-11),
                 # so an unchanged board means recognition or the simulator is wrong: stop at once.
                 raise SystemExit("Поле не змінилося після ходу — хід витрачено даремно, отже розпізнавання "
@@ -357,7 +376,8 @@ def _apply_glove(args, cfg, frame, grid, state, glove, cell, counts, state_of) -
     cv2.imwrite(str(ROOT / "debug" / "latest.png"),
                 draw_glove(frame, grid, state, glove, cell, button(frame.shape, glove)))
     if args.dry_run or args.confirm:     # gloves: only shown, the player taps them (no confirm step yet)
-        while state_of(screenshot(cfg)) == state.key():
+        seen = state_of(frame)           # as seen: `state` may carry hidden jelly/ice
+        while state_of(screenshot(cfg)) == seen:
             time.sleep(0.3)
         return True
     swipe(cfg, button(frame.shape, glove), button(frame.shape, glove))     # tap the glove
