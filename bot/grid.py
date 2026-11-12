@@ -150,6 +150,12 @@ def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
     d = np.linalg.norm(pts[:, None] - pts[None], axis=2)
     np.fill_diagonal(d, np.inf)
     pitch = float(np.median(d.min(axis=1)))
+    # checkerboard levels (cones on jelly between green pieces): jelly is masked out, so the
+    # nearest piece is diagonal and the step looks sqrt(2) too big
+    nn = pts[d.argmin(axis=1)] - pts
+    diag = (np.abs(nn[:, 0]) > 0.4 * pitch) & (np.abs(nn[:, 1]) > 0.4 * pitch)
+    if diag.mean() > 0.5:
+        pitch /= np.sqrt(2)
     if not side * 0.95 < pitch < side * 1.8:
         return None
     ox, oy, pitch = _fit_lattice(pts, pitch)

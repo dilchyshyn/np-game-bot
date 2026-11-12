@@ -216,3 +216,12 @@ def test_side_by_side_portal_islands():
     assert all(row == [True] * 3 + [False] * 2 + [True] * 3 for row in g.present)
     assert [s.t[r][0] for r in range(8)] == [2, 0, 0, 2, 3, 1, 1, 2]
     assert s.portals == {(7, 0): (0, 5), (7, 1): (0, 6), (7, 2): (0, 7)}
+
+
+def test_checkerboard_of_cones_and_pieces():
+    # cones on jelly alternate with green pieces: the nearest green piece is diagonal, the pitch
+    # used to come out sqrt(2) too big (7x7 of "specials", no moves)
+    from bot.solver import CONE
+    img, cfg, g, s = load("a_checker_cones.png")
+    assert (g.rows, g.cols) == (9, 9)
+    assert all(s.t[r][c] == (CONE if (r + c) % 2 == 0 else 2) for r in range(9) for c in range(9))
