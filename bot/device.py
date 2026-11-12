@@ -142,12 +142,91 @@ class FrameRing:
             p.kill()
 
 
+class Shell:
+    """One persistent `adb shell` for taps and swipes (as in the Subway Surfers bot): no new adb
+    connection per action, ~0.1-0.2 s saved. Unlike there, every command is waited for (two swipes
+    must never overlap; the glove button tap must finish before the cell tap): it is followed by
+    `echo <marker> $?` and the reply is read back.
+
+    A dead shell (cable, adb restart) is reopened. A command is sent again only if writing it failed,
+    i.e. it never reached the phone; once written, a missing reply raises DeviceError instead, since
+    a repeated swipe would swap the pieces back and cost two moves."""
+
+    def __init__(self, argv: list[str]):
+        self.argv = argv
+        self.p = None
+        self.lines = None
+        self.n = 0
+
+    def _open(self) -> None:
+        import queue
+        import threading
+        self.p = subprocess.Popen(self.argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        self.lines = queue.Queue()
+        out, q = self.p.stdout, self.lines
+
+        def reader():
+            for line in out:
+                q.put(line)
+            q.put(None)                                # the shell ended
+        threading.Thread(target=reader, daemon=True).start()
+
+    def run(self, cmd: str, timeout: float = 10.0) -> int:
+        import queue
+        for attempt in (0, 1):
+            if self.p is None or self.p.poll() is not None:
+                self._open()
+            self.n += 1
+            mark = f"__npbot{self.n}__"
+            try:
+                self.p.stdin.write(f"{cmd}; echo {mark} $?\n")
+                self.p.stdin.flush()
+            except (BrokenPipeError, OSError):
+                self.close()                           # not delivered: safe to try once more
+                if attempt:
+                    raise DeviceError(f"adb shell недоступний: {cmd}")
+                continue
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    line = self.lines.get(timeout=max(deadline - time.monotonic(), 0.01))
+                except queue.Empty:
+                    self.close()
+                    raise DeviceError(f"телефон не відповів за {timeout} с: {cmd}")
+                if line is None:
+                    self.close()
+                    raise DeviceError(f"adb shell обірвався під час команди: {cmd}")
+                if line.startswith(mark):
+                    return int(line.split()[1])
+        raise DeviceError(f"adb shell недоступний: {cmd}")
+
+    def close(self) -> None:
+        if self.p is not None:
+            try:
+                self.p.kill()
+            except OSError:
+                pass
+        self.p = None
+
+
+_SHELLS: dict = {}
+
+
+def _shell(cfg: Config) -> Shell:
+    if cfg.serial not in _SHELLS:
+        _SHELLS[cfg.serial] = Shell(["adb"] + (["-s", cfg.serial] if cfg.serial else []) + ["shell"])
+    return _SHELLS[cfg.serial]
+
+
 def swipe(cfg: Config, p1: tuple[int, int], p2: tuple[int, int]) -> None:
     if p1 == p2:                                       # tap (activates a special piece)
-        _adb(cfg, "shell", "input", "tap", str(p1[0]), str(p1[1]))
-        return
-    _adb(cfg, "shell", "input", "swipe",
-         str(p1[0]), str(p1[1]), str(p2[0]), str(p2[1]), str(cfg.swipe_ms))
+        cmd = f"input tap {p1[0]} {p1[1]}"
+    else:
+        cmd = f"input swipe {p1[0]} {p1[1]} {p2[0]} {p2[1]} {cfg.swipe_ms}"
+    code = _shell(cfg).run(cmd)
+    if code != 0:
+        raise DeviceError(f"{cmd}: код {code}")
 
 
 def frame_diff(a: np.ndarray, b: np.ndarray, roi=None) -> float:
