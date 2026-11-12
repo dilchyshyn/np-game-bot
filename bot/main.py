@@ -97,7 +97,9 @@ def main() -> None:
     last_screen = None
     last_timed = None
     while True:
+        t_wait = time.monotonic()
         frame = wait_stable(cfg, state_of, strict=True)
+        t_stable = time.monotonic()
         if frame is None:                      # still moving after the timeout
             frame = screenshot(cfg)
             if classify_screen(frame) == "game":
@@ -160,6 +162,7 @@ def main() -> None:
         else:
             move = mc_best_move(state, goal, depth, cfg.beam, exclude, moves_left=left,
                                 budget=mc_budget, top=cfg.mc_top)
+        t_think = time.monotonic()
         cv2.imwrite(str(debug / "latest.png"), draw(frame, grid, state, move))
         if move is None:
             say("Ходів немає — чекаю…")
@@ -212,7 +215,11 @@ def main() -> None:
                 say("Поле змінилося, поки чекав підтвердження — хід не роблю, рахую заново.")
                 continue
             pts = safe_swipe_points(grid.center(*move.a), grid.center(*move.b), frame.shape[1], grid.pitch)
+            t_sw = time.monotonic()
             swipe(cfg, *pts)
+            # timing of one move (user, 2026-11-12: "the bot sometimes waits very long")
+            say(f"⏱ чекав стабільне поле {t_stable - t_wait:.1f} с, думав {t_think - t_stable:.1f} с, "
+                f"жест {time.monotonic() - t_sw:.1f} с")
             time.sleep(0.5)
             settled = wait_stable(cfg, state_of, strict=True)
             if (settled is not None and state_of(settled) == state.key() and not timed and left is not None
