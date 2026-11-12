@@ -161,17 +161,31 @@ shown in this mode; tap them yourself.
 ### Live mode (the bot moves by itself)
 
 ```bash
-.venv/bin/python -m bot.main --max-moves 100 --boosters
+.venv/bin/python -m bot.main --max-moves 3000 --boosters --auto-next 10
 ```
 
-Tested on 7 levels (Nov 12): the bot played them alone, ~7-8 s per move. `--max-moves N` stops after
-N moves in total (over all levels). Keep an eye on the screen. If a level is lost, the bot stops and
-never starts a new attempt. Between levels it does not tap anything unless `--auto-next N` is given:
-then after a win it taps "До головного меню" and "Грати" itself, for at most N next levels.
-Without it, tap those two buttons yourself and the bot picks up the next level.
+Open the first level yourself ("Грати"); the bot never taps "Грати" on its own at the start (after a
+loss that would be a new attempt). With `--auto-next N`, after a win it taps "До головного меню" and
+then "Грати" itself, for at most N next levels, and stops on the win screen after that. Without it,
+tap those two buttons yourself and the bot picks up the next level.
 
-If a swipe is ignored by the game (board and move counter unchanged) the bot repeats it once; if
-the board still does not change, it stops. Stop it any time with Ctrl+C.
+Tested on Nov 12: levels 27–40 in a row without a loss, about 1 min 50 s per level (~6 s per move,
+most of it the game's own animations). `--max-moves N` stops after N moves in total.
+
+Safety rules the bot follows:
+- a lost level (the dimmed dialog with "Грати ще") stops it for good, it never retries;
+- if it can't recognise the level goal, it makes no move and says so (use `--target` or play by hand);
+- a swipe the game ignores (board and move counter unchanged) is repeated once, then it stops;
+- gloves are used only when the remaining moves can't finish the level but gloves + moves can
+  (decided from 3 moves before the end, `--boost-moves`); with 0 gloves left nothing is tapped.
+
+**Phone heat.** Screen capture warms the phone (it reached 45 °C on Nov 12). The bot records the
+screen as video only between levels and at a level start (to see the flow wave), then pauses it.
+Take the case off, lower the brightness, and let the phone cool down if it gets above ~43 °C.
+`--no-flow` turns the video off completely, but then the bot plays "snake" levels (pieces flowing
+sideways) wrongly.
+
+Stop it any time with Ctrl+C.
 
 ### Testing one glove
 
@@ -192,9 +206,10 @@ Shows where that glove would do the most for the goal and (without `--dry-run`) 
 | `--confirm` | show each move and make it only after Enter (or `debug/go`) |
 | `--max-moves N` | live mode: stop after N moves |
 | `--auto-next N` | live mode: after a win, start the next level by itself (at most N levels) |
+| `--boost-moves 3` | gloves are considered only this many moves before the end |
 | `--depth 3` | how many moves ahead to think (more = slower) |
 | `--target red,ice` | set the level goal by hand if the bot reads it wrong |
-| `--no-flow` | don't look for levels where pieces flow sideways |
+| `--no-flow` | no video stream at all (cooler phone), but "snake" levels are played wrongly |
 | `--no-log` | don't save frames to `debug/run_<time>/` |
 
 Full list: `.venv/bin/python -m bot.main --help`.
