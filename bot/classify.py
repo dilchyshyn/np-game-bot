@@ -120,7 +120,9 @@ def special_kind(cell_hsv: np.ndarray) -> int:
         if hub_blue < 0.05:
             return CONE if mid_white > 0.25 else SPECIAL
         return PROP
-    if r < 0.12 and green > 0.04 and yellow > 0.06 and float(((h >= 100) & (h <= 125) & sat).mean()) > 0.03:
+    # green 0.03: a ball on a portal cell (blue glow over its lower part) measured 0.039-0.041 and
+    # flipped between BALL and SPECIAL on a still board (2026-11-12: board "never settled" for 20 s)
+    if r < 0.12 and green > 0.03 and yellow > 0.06 and float(((h >= 100) & (h <= 125) & sat).mean()) > 0.03:
         return BALL
     return SPECIAL
 
