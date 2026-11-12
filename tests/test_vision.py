@@ -200,6 +200,8 @@ def test_white_tile_layers_add_hits():
     ("a_badge3.png", {"ice": 134}),
     # "128": the clipped 8 is not readable; unknown beats the old wrong "2"
     ("a_badge3_cut.png", {}),
+    # two NP item cards side by side are drawn smaller: the goal used to be "unknown" (lost level)
+    ("items2_53.png", {"drop": 4}), ("items2_72.png", {"drop": 2}),
 ])
 def test_goal_counters(name, left):
     img, cfg, _, _ = load(name)

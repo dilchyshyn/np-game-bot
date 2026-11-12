@@ -145,7 +145,8 @@ def read_goal(img: np.ndarray, cfg: Config) -> Goal:
     for c in cnts:
         x, y, w, h = cv2.boundingRect(c)
         if min(w, h) < min_side:
-            if min(w, h) > min_side * 0.4 and Feat(hsv[y:y + h, x:x + w], cfg).frac(PIECE_HUES[0]) > 0.4:
+            # 0.2: two item cards side by side are drawn smaller (logo parts 8-14 px on 1220 px, 2026-11-12)
+            if min(w, h) > min_side * 0.2 and Feat(hsv[y:y + h, x:x + w], cfg).frac(PIECE_HUES[0]) > 0.4:
                 logo_parts += 1
             continue                                   # бейдж із числом, шум
         f = Feat(hsv[y:y + h, x:x + w], cfg)

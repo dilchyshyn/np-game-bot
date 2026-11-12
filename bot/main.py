@@ -172,6 +172,7 @@ def main() -> None:
     last_screen = None
     last_timed = None
     last_hidden = 0
+    no_goal_said = False
     levels_won, seen_win, want_play = 0, False, False     # --auto-next
     waits = 0                  # diagnostic frames kept for unsettled boards / non-level screens
     settled = None             # the stable frame seen right after our own move: reused, not waited for again
@@ -269,6 +270,15 @@ def main() -> None:
         if goal_s != last_goal:
             last_goal = goal_s
             say(f"Ціль: {goal_s}")
+        if not goal.known() and not (args.dry_run or args.confirm):
+            # 2026-11-12: a goal of two small item cards was not recognised and the bot played 70 moves
+            # blind (lost). Without a goal no move is made (user: "say so, don't play blind")
+            if not no_goal_said:
+                say("Не бачу ціль рівня — не ходжу. Зроби хід сам, або зупини мене й задай ціль --target.")
+            no_goal_said = True
+            time.sleep(2)
+            continue
+        no_goal_said = False
         if timed != last_timed:
             last_timed = timed
             say("Рівень на час (глибина %d)." % timed_depth if timed else "Рівень на ходи (глибина %d)." % depth)
