@@ -166,8 +166,9 @@ shown in this mode; tap them yourself.
 
 Tested on 7 levels (Nov 12): the bot played them alone, ~7-8 s per move. `--max-moves N` stops after
 N moves in total (over all levels). Keep an eye on the screen. If a level is lost, the bot stops and
-never starts a new attempt. Between levels it does not tap anything: on the win screen tap
-"До головного меню", then "Грати", and the bot picks up the next level by itself.
+never starts a new attempt. Between levels it does not tap anything unless `--auto-next N` is given:
+then after a win it taps "До головного меню" and "Грати" itself, for at most N next levels.
+Without it, tap those two buttons yourself and the bot picks up the next level.
 
 If a swipe is ignored by the game (board and move counter unchanged) the bot repeats it once; if
 the board still does not change, it stops. Stop it any time with Ctrl+C.
@@ -190,6 +191,7 @@ Shows where that glove would do the most for the goal and (without `--dry-run`) 
 | `--boost-stuck-min 4` | ...but only if the glove gives at least this many goal units |
 | `--confirm` | show each move and make it only after Enter (or `debug/go`) |
 | `--max-moves N` | live mode: stop after N moves |
+| `--auto-next N` | live mode: after a win, start the next level by itself (at most N levels) |
 | `--depth 3` | how many moves ahead to think (more = slower) |
 | `--target red,ice` | set the level goal by hand if the bot reads it wrong |
 | `--no-flow` | don't look for levels where pieces flow sideways |

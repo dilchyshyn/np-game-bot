@@ -9,6 +9,9 @@ Layout heuristics only (fractions of the screen, Android build with the light th
 """
 from __future__ import annotations
 
+from pathlib import Path
+
+import cv2
 import numpy as np
 
 PAGE = (245, 242, 242)                    # page background, BGR
@@ -57,3 +60,57 @@ def is_timed(img: np.ndarray) -> bool:
     if not len(cols):
         return False
     return bool(0.05 < (cols[-1] - cols[0] + 1) / img.shape[1] < 0.085)
+
+
+# --- screens between levels (unattended play) -------------------------------------------------
+# Win screen: plain page, «Рівень № N» pill, «Чудова робота!», a full-width red «До головного меню»
+# button at y ≈ 0.92. Loss is a dimmed dialog with a red «Грати ще» button ("popup") — it must never
+# be mistaken for a win, so a win needs the title (template match) and an undimmed page as well.
+# Menu: red «Грати · Рівень N» button at y ≈ 0.875.
+_W = 305                                   # frames are matched at quarter width (as tests/data)
+_TITLE = None
+WIN_TITLE_Y = (0.43, 0.54)
+WIN_BUTTON_Y = (0.88, 0.96)
+PLAY_BUTTON_Y = (0.80, 0.95)
+
+
+def _small(img: np.ndarray) -> np.ndarray:
+    if img.shape[1] == _W:
+        return img
+    return cv2.resize(img, (_W, round(img.shape[0] * _W / img.shape[1])), interpolation=cv2.INTER_AREA)
+
+
+def _red_bar(img: np.ndarray, y_range) -> tuple[float, float] | None:
+    """Centre (fractions) of a solid red button spanning ≥ 85 % of the width inside `y_range`."""
+    h, w = img.shape[:2]
+    y0, y1 = int(y_range[0] * h), int(y_range[1] * h)
+    px = img[y0:y1].astype(np.int16)
+    red = (px[..., 2] > 170) & (px[..., 1] < 100) & (px[..., 0] < 100)
+    rows = np.flatnonzero(red.mean(axis=1) > 0.85)
+    if len(rows) < 0.025 * h:              # a button is ~0.05 of the screen tall
+        return None
+    return 0.5, (y0 + (rows[0] + rows[-1]) / 2) / h
+
+
+def win_button(img: np.ndarray) -> tuple[float, float] | None:
+    """Tap point (fractions) of «До головного меню» on a win screen, else None."""
+    global _TITLE
+    sm = _small(img)
+    if classify_screen(sm) == "popup":
+        return None
+    if _TITLE is None:
+        _TITLE = cv2.imread(str(Path(__file__).parent / "data" / "win_title.png"), cv2.IMREAD_GRAYSCALE)
+    h = sm.shape[0]
+    band = cv2.cvtColor(sm[int(WIN_TITLE_Y[0] * h):int(WIN_TITLE_Y[1] * h)], cv2.COLOR_BGR2GRAY)
+    if cv2.matchTemplate(band, _TITLE, cv2.TM_CCOEFF_NORMED).max() < 0.7:
+        return None
+    return _red_bar(sm, WIN_BUTTON_Y)
+
+
+def play_button(img: np.ndarray) -> tuple[float, float] | None:
+    """Tap point (fractions) of «Грати · Рівень N» in the main menu, else None (also while the
+    button is still pale, fading in)."""
+    sm = _small(img)
+    if classify_screen(sm) != "menu":
+        return None
+    return _red_bar(sm, PLAY_BUTTON_Y)

@@ -25,7 +25,7 @@ from .boosters import NAMES, button, read_counts
 from .digits import read_counter
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
-from .screen import classify_screen, is_timed
+from .screen import classify_screen, is_timed, play_button, win_button
 from .solver import best_glove, best_move, reconcile_jelly, glove_plan, goal_units, mc_best_move, untyped_special_moves
 
 
@@ -36,6 +36,9 @@ def main() -> None:
     ap.add_argument("--confirm", action="store_true",
                     help="показати хід і зробити його лише після підтвердження: Enter у консолі або файл debug/go "
                          "(q — вийти); можна й походити самому на телефоні — бот це помітить")
+    ap.add_argument("--auto-next", type=int, default=0,
+                    help="після перемоги самому натиснути «До головного меню» і «Грати» — щонайбільше N "
+                         "наступних рівнів (0 = ні). Після програшу бот однаково зупиняється")
     ap.add_argument("--max-moves", type=int, default=0, help="зупинитися після N ходів (0 = без ліміту)")
     ap.add_argument("--depth", type=int, default=0, help="глибина перебору (за замовчуванням з конфігу)")
     ap.add_argument("--mc", type=float, default=None,
@@ -99,6 +102,7 @@ def main() -> None:
     last_goal = None
     last_screen = None
     last_timed = None
+    levels_won, seen_win, want_play = 0, False, False     # --auto-next
     waits = 0                  # diagnostic frames kept for unsettled boards / non-level screens
     settled = None             # the stable frame seen right after our own move: reused, not waited for again
     while True:
@@ -127,6 +131,30 @@ def main() -> None:
             # the level is over (lost) or needs a human decision, so the bot stops for good
             if screen == "popup" and not args.dry_run:
                 raise SystemExit("Діалог поверх гри (рівень програно?) — зупиняюсь, нову спробу не починаю.")
+            if args.auto_next and not (args.dry_run or args.confirm):
+                h, w = frame.shape[:2]
+                wb = win_button(frame)
+                # the win screen must be seen on two frames in a row (a confetti frame mid-transition
+                # is not enough); then «До головного меню», and «Грати» only after such a verified win
+                if wb and seen_win:
+                    seen_win = False
+                    levels_won += 1
+                    if levels_won > args.auto_next:
+                        say(f"Рівень пройдено. Ліміт --auto-next {args.auto_next} вичерпано — зупиняюсь.")
+                        return
+                    say(f"Рівень пройдено ({levels_won}) — тисну «До головного меню».")
+                    swipe(cfg, (round(wb[0] * w), round(wb[1] * h)), (round(wb[0] * w), round(wb[1] * h)))
+                    want_play = True
+                    time.sleep(2)
+                    continue
+                seen_win = bool(wb)
+                pb = play_button(frame) if want_play else None
+                if pb:
+                    say("Меню — тисну «Грати» (наступний рівень).")
+                    swipe(cfg, (round(pb[0] * w), round(pb[1] * h)), (round(pb[0] * w), round(pb[1] * h)))
+                    want_play = False
+                    time.sleep(3)
+                    continue
             if screen != last_screen:
                 if run and waits < 30:          # keep what the bot took for a non-level screen
                     waits += 1

@@ -4,7 +4,7 @@ from pathlib import Path
 import cv2
 import pytest
 
-from bot.screen import classify_screen, is_timed
+from bot.screen import classify_screen, is_timed, play_button, win_button
 
 DATA = Path(__file__).parent / "data"
 
@@ -21,3 +21,15 @@ def test_screen_kind(name, kind):
 @pytest.mark.parametrize("name, timed", [("a_timed.png", True), ("a_level24.png", False), ("a_level22.png", False)])
 def test_is_timed(name, timed):
     assert is_timed(cv2.imread(str(DATA / name))) is timed
+
+
+@pytest.mark.parametrize("name, win, play", [
+    ("a_win.png", True, False), ("a_menu.png", False, True), ("a_loss.png", False, False),
+    ("a_level22.png", False, False), ("a_banner.png", False, False), ("a_timed.png", False, False),
+    ("a_portals.png", False, False), ("tutorial.png", False, False),
+])
+def test_between_levels_buttons(name, win, play):
+    # a loss dialog has a red «Грати ще» button too: it must never pass as a win (no retries)
+    img = cv2.imread(str(DATA / name))
+    assert (win_button(img) is not None) is win
+    assert (play_button(img) is not None) is play
