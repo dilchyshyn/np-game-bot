@@ -123,6 +123,23 @@ def _drop_holes(occ: dict, bgr: np.ndarray, hsv: np.ndarray, bg: np.ndarray,
         del occ[n]
 
 
+def _merge_close(boxes: list, dist: float) -> list:
+    """Diagonal cage bars cut a caged piece into two triangles (2026-11-12, level full of cages): two
+    blobs a third of a cell apart made the lattice step 34 px instead of 125. Boxes whose centres are
+    closer than `dist` are one piece: replace them with their union."""
+    out = []
+    for b in boxes:
+        cx, cy = b[0] + b[2] / 2, b[1] + b[3] / 2
+        for i, o in enumerate(out):
+            if abs(o[0] + o[2] / 2 - cx) < dist and abs(o[1] + o[3] / 2 - cy) < dist:
+                x, y = min(o[0], b[0]), min(o[1], b[1])
+                out[i] = (x, y, max(o[0] + o[2], b[0] + b[2]) - x, max(o[1] + o[3], b[1] + b[3]) - y)
+                break
+        else:
+            out.append(tuple(b))
+    return out
+
+
 def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
     """Повертає Grid або None, якщо на кадрі немає ігрового поля."""
     x0, y0, x1, y1 = _roi(img, cfg.board_roi)
@@ -150,6 +167,7 @@ def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
         return None
     side = float(np.median([max(b[2], b[3]) for b in boxes]))
     boxes = [b for b in boxes if 0.75 * side < max(b[2], b[3]) < 1.25 * side]
+    boxes = _merge_close(boxes, 0.5 * side)
     if len(boxes) < cfg.min_cells:
         return None
     pts = np.array([(x + bw / 2, y + bh / 2) for x, y, bw, bh in boxes])

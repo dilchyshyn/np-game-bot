@@ -258,3 +258,10 @@ def test_thick_and_cracked_ice(name, thin, thick):
     cells = [s.ov[r][c] for r in range(s.R) for c in range(s.C)]
     assert sum(1 for v in cells if v & ICE and not v & ICE2) == thin
     assert sum(1 for v in cells if v & ICE2) == thick
+
+
+def test_crate_bars_split_pieces_but_not_the_grid():
+    # a level full of crates: diagonal bars cut each piece in two blobs, the lattice came out 34 px
+    img, cfg, g, s = load("a_crates_split.png")
+    assert (g.rows, g.cols) == (9, 7)
+    assert [s.ov[1][c] for c in range(7)] == [CAGE, 0, CAGE, CAGE, CAGE, 0, CAGE]
