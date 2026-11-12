@@ -17,6 +17,8 @@ Bot for the Match-3 promo game «Грай як чемпіон» (inside the Nova
   2. If the hints hold up: live `--max-moves 1` → 3 → 10 → full level, only with the user's go-ahead each time.
   3. Later: dome dispenser. Monte Carlo refills were tried (2026-11-12, `solver.mc_best_move`, off by default, `--mc SECONDS`): `tools.bench` (recorded boards played 6 moves with seeded random refills) — mode "full" 787 vs plain 854 goal units (13 boards × 3 seeds), mode "luck" 1949 vs 1912, wins 9 vs 9 (6 boards × 8 seeds), and "luck" lost 2 of 8 sure wins on `run_20261112_012808/0007`. No gain → plain search stays. Tag `old-search` = last commit before it.
 - Stability: the game pulses its own move hint when the player idles and portals glow (0.5–1.7 % of the board keeps changing) → diff < `stable_diff` 1.5 % needs 2 equal recognised states, < `stable_diff_noisy` 2.5 % needs 3. Second dry run (2026-11-12): user won a jelly level following the hints (`debug/run_20261112_011307/`).
+- Taps/swipes go through one persistent `adb shell` (`device.Shell`, idea from the Subway Surfers bot repo): 3 ms vs 58 ms per action on the phone; every command is waited for (`echo marker $?`), a dead shell is reopened, a command is resent only if writing it failed (a repeated swipe would undo the move). Rollback tag `before-adb-shell`. Not yet used for a real swipe.
+- `README.md` (Ukrainian, for a friend): install (phone developer mode, adb, ffmpeg, Python 3.11+), hint mode, reading `latest.png`, live mode warning. Keep it in sync when CLI flags change.
 - Stopping the bot: `kill -INT <pid>`; find it with `pgrep -f "m bot.main --dry-r[u]n"` (the bracket keeps pgrep from matching its own shell).
 - Not modelled: dome dispenser (known next item), Monte Carlo refills; ball combos are approximate.
 
@@ -60,7 +62,7 @@ Game attempts and per-level moves are limited. **Never run live swipes to test s
 .venv/bin/python -m bot.main --max-moves 3             # live moves (only with permission)
 ```
 
-Environment: Fedora/Wayland, Python 3.15 in `.venv` (deps: opencv-python-headless, numpy, pytest, pyflakes, yt-dlp). No 3.15 wheels for `pyyaml` → config is `tomllib` (`config.toml`, optional). No `mss`/PyAutoGUI (Wayland) — ADB only. OpenCV cannot decode AV1: read video via `ffmpeg` (`tools/replay.frames_from`), not `cv2.VideoCapture`. Tesseract not installed and not needed.
+Environment: Fedora/Wayland, Python 3.15 in `.venv` (deps: opencv-python-headless, numpy, pytest, pyflakes, yt-dlp); system `adb` and `ffmpeg` (flow wave stream, replay). No 3.15 wheels for `pyyaml` → config is `tomllib` (`config.toml`, optional). No `mss`/PyAutoGUI (Wayland) — ADB only. OpenCV cannot decode AV1: read video via `ffmpeg` (`tools/replay.frames_from`), not `cv2.VideoCapture`. Tesseract not installed and not needed.
 
 ## Pipeline
 

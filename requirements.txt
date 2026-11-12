@@ -1,5 +1,3 @@
 opencv-python-headless
 numpy
 pytest
-# опційно, для читання числа цілі (потрібен системний tesseract):
-# pytesseract
