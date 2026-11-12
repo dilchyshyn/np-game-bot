@@ -235,3 +235,11 @@ def test_green_cages_do_not_shift_the_grid():
     assert [s.t[r][3] for r in range(3)] == [1, 1, 0] and all(s.ov[r][3] & CAGE for r in range(3))
     assert [s.t[3][c] for c in range(3)] == [3, 2, 1]
     assert not any(s.t[r][c] in (5, 13) for r in range(9) for c in range(11))   # no SPECIAL / BOMB
+
+
+def test_caged_rocket_is_locked():
+    # the bot suggested tapping a rocket inside a green cage
+    from bot.solver import CAGE, ROCKET_H, find_moves
+    img, cfg, g, s = load("a_caged_rocket.png")
+    assert s.t[5][4] == ROCKET_H and s.ov[5][4] & CAGE
+    assert not any((5, 4) in (m.a, m.b) for m in find_moves(s))

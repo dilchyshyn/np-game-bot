@@ -74,7 +74,8 @@ def classify_patch(cen: Feat, ring: Feat, light: bool = False) -> tuple[int | No
         return BLOCK, 0, jelly, 1, True                       # брила льоду
     if cen.white > 0.1 and cen.dark > 0.15:
         return BLOCK, 0, jelly, 2, False                      # смугастий блок / ящик
-    return SPECIAL, 0, jelly, 0, False                        # ракета, пропелер тощо
+    # a special may sit in a cage too (green bars over a rocket, 2026-11-12): locked, can't be tapped
+    return SPECIAL, CAGE if cage else 0, jelly, 0, False      # ракета, пропелер тощо
 
 
 def special_kind(cell_hsv: np.ndarray) -> int:
