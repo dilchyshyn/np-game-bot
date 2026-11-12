@@ -19,7 +19,7 @@ from tools.overlay import draw, draw_glove
 
 from .classify import classify_cells
 from .config import ROOT, load_config
-from .device import FrameRing, safe_swipe_points, screenshot, swipe, wait_stable
+from .device import FrameRing, frame_diff, safe_swipe_points, screenshot, swipe, wait_stable
 from .flow import describe as describe_flow, detect_flow, scaled
 from .boosters import NAMES, button, read_counts
 from .digits import read_counter
@@ -99,6 +99,7 @@ def main() -> None:
     last_goal = None
     last_screen = None
     last_timed = None
+    waits = 0                  # diagnostic frames kept for unsettled boards / non-level screens
     settled = None             # the stable frame seen right after our own move: reused, not waited for again
     while True:
         t_wait = time.monotonic()
@@ -110,6 +111,15 @@ def main() -> None:
                 if last_screen != "moving":
                     say("Поле ще рухається — чекаю, рішення на рухомому полі не приймаю…")
                 last_screen = "moving"
+                # session 5 hang (portal level): the board never settled and nothing was kept to see
+                # why, so every timeout keeps a frame pair with its pixel diff and state check
+                if run and waits < 30:
+                    waits += 1
+                    nxt = screenshot(cfg)
+                    say(f"  кадри wait_{waits:02d}_a/b: різниця {frame_diff(frame, nxt, cfg.board_roi):.2f}%, "
+                        f"стан {'той самий' if state_of(frame) == state_of(nxt) else 'інший'}")
+                    cv2.imwrite(str(run / f"wait_{waits:02d}_a.png"), frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+                    cv2.imwrite(str(run / f"wait_{waits:02d}_b.png"), nxt, [cv2.IMWRITE_PNG_COMPRESSION, 1])
                 continue
         screen = classify_screen(frame)
         if screen != "game":
@@ -118,7 +128,11 @@ def main() -> None:
             if screen == "popup" and not args.dry_run:
                 raise SystemExit("Діалог поверх гри (рівень програно?) — зупиняюсь, нову спробу не починаю.")
             if screen != last_screen:
-                print({"obscured": "Щось перекриває шапку гри (сповіщення/бульбашка чату) — чекаю…",
+                if run and waits < 30:          # keep what the bot took for a non-level screen
+                    waits += 1
+                    cv2.imwrite(str(run / f"screen_{waits:02d}_{screen}.png"), frame,
+                                [cv2.IMWRITE_PNG_COMPRESSION, 1])
+                say({"obscured": "Щось перекриває шапку гри (сповіщення/бульбашка чату) — чекаю…",
                        "popup": "Діалог поверх гри — чекаю…",
                        "menu": "Головне меню — чекаю, поки відкриєш рівень…"}.get(screen, "Не екран рівня — чекаю…"))
             last_screen = screen
