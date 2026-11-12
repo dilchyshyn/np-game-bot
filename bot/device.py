@@ -279,7 +279,7 @@ def frame_diff(a: np.ndarray, b: np.ndarray, roi=None) -> float:
     return float((d > 40).mean()) * 100.0
 
 
-def wait_stable(cfg: Config, state_of=None, strict: bool = False) -> np.ndarray | None:
+def wait_stable(cfg: Config, state_of=None, strict: bool = False, on_frame=None) -> np.ndarray | None:
     """Takes frames until the board settles (animations and cascades finished).
 
     Stable = few changed pixels inside the board area AND (if `state_of` is given) the same
@@ -291,6 +291,9 @@ def wait_stable(cfg: Config, state_of=None, strict: bool = False) -> np.ndarray 
     The next screenshot is taken in the background while the current one is recognised (capture
     ~0.5 s, recognition ~0.15 s). Only frames started inside this call are used, so nothing taken
     before a swipe can leak in; the capture still in flight on return is discarded.
+
+    `on_frame(img, diff)` is called for every recognised frame (diff to the previous one, 100 for
+    the first): the caller may start thinking about that board while the next capture runs.
     """
     pool = ThreadPoolExecutor(1)
     pending = pool.submit(screenshot, cfg)
@@ -305,12 +308,16 @@ def wait_stable(cfg: Config, state_of=None, strict: bool = False) -> np.ndarray 
         deadline = time.monotonic() + cfg.stable_timeout
         prev = grab()
         prev_key = state_of(prev) if state_of else None
+        if on_frame:
+            on_frame(prev, 100.0)
         same = 0            # consecutive frame pairs with an identical recognised state
         while True:
             cur = grab()
             cur_key = state_of(cur) if state_of else None
             same = same + 1 if cur_key == prev_key else 0
             diff = frame_diff(prev, cur, cfg.board_roi)
+            if on_frame:
+                on_frame(cur, diff)
             # the game's own idle hint (pulsing pieces) and portal glow keep 1-1.7% of the board
             # changing forever; such a "noisy but still" board needs one more identical state
             if same and (diff < cfg.stable_diff

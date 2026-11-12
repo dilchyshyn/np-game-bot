@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import threading
 from concurrent.futures import ThreadPoolExecutor
 import select
 import sys
@@ -111,6 +112,56 @@ def main() -> None:
     def save(path, img, png=1):
         writer.submit(cv2.imwrite, str(path), img, [cv2.IMWRITE_PNG_COMPRESSION, png])
 
+    def inputs(img, st, flow):
+        """Everything the move search depends on, read from one frame: (state with hidden jelly/ice
+        and flow, goal, hidden-ice count, timed, moves/seconds left, depth, excluded cells)."""
+        st = st.copy()                          # reconcile_* change it; the cached one stays as seen
+        goal = fixed_goal or read_goal(img, cfg)
+        reconcile_jelly(st, goal)               # jelly hidden under crates, judged by the badge count
+        hidden = reconcile_ice(st, goal)        # ice hidden under blockers, judged by the badge count
+        st.flow = flow
+        timed = is_timed(img)
+        left = read_counter(img, timed)
+        # a wrong swap costs a move: skip cells that are "some special" of unknown type (maybe a misread)
+        exclude = frozenset() if args.untyped_specials else untyped_special_moves(st)
+        d = timed_depth if timed else depth
+        # nearly done with moves to spare: 2 moves of look-ahead are enough and ~5x faster
+        if not timed and left is not None and left >= 6 and goal.counted() and 0 < sum(goal.left.values()) <= 3:
+            d = min(d, 2)
+        return st, goal, hidden, timed, left, d, exclude
+
+    def search(st, goal, timed, left, d, exclude):
+        with solver_lock:
+            if timed or mc_budget <= 0:     # timed levels: the clock runs while the bot thinks
+                return best_move(st, goal, d, cfg.beam, exclude, moves_left=None if timed else left)
+            return mc_best_move(st, goal, depth, cfg.beam, exclude, moves_left=left,
+                                budget=mc_budget, top=cfg.mc_top)
+
+    def spec_key(seen, st, goal, timed, left, d, exclude):
+        return (seen, describe(goal), tuple(sorted(goal.left.items())), frozenset(goal.done), timed, left, d,
+                exclude, st.key(), id(st.flow))
+
+    # Speculative thinking (speed, 2026-11-12): while wait_stable takes the frame that confirms a still
+    # board, the move for the previous (identical) frame is already being searched. The result is used
+    # only if the confirmed frame gives exactly the same search inputs, so the move is the same one
+    # the bot would find anyway; otherwise it is dropped.
+    solver_lock = threading.Lock()          # the solver keeps a few module globals: one search at a time
+    thinker = ThreadPoolExecutor(1)
+    spec = {"key": None, "fut": None}
+
+    def on_frame(img, diff):
+        if diff >= cfg.stable_diff_busy or (spec["fut"] and not spec["fut"].done()):
+            return                          # mid-animation, or still busy with an earlier frame
+        if classify_screen(img) != "game":
+            return
+        g, st = recognise(img)
+        if st is None:
+            return
+        args_ = inputs(img, st, flow)
+        key = spec_key(st.key(), *args_[:1], args_[1], *args_[3:])
+        if key != spec["key"]:
+            spec["key"], spec["fut"] = key, thinker.submit(search, args_[0], args_[1], *args_[3:])
+
     moves_done = 0
     last_player_move = None
     last_left = None
@@ -126,7 +177,7 @@ def main() -> None:
     settled = None             # the stable frame seen right after our own move: reused, not waited for again
     while True:
         t_wait = time.monotonic()
-        frame, settled = (settled, None) if settled is not None else (wait_stable(cfg, state_of, strict=True), None)
+        frame, settled = (settled, None) if settled is not None else (wait_stable(cfg, state_of, strict=True, on_frame=on_frame), None)
         t_stable = time.monotonic()
         if frame is None:                      # still moving after the timeout
             frame = screenshot(cfg)
@@ -192,26 +243,10 @@ def main() -> None:
             time.sleep(1.5)
             continue
         seen_key = state.key()                  # the board as seen (before hidden jelly/ice is added)
-        state = state.copy()                    # reconcile_* below change it; the cached one stays
         step += 1
         if run:
             save(run / f"{step:04d}.png", frame)
-        goal = fixed_goal or read_goal(frame, cfg)
-        reconcile_jelly(state, goal)            # jelly hidden under crates, judged by the badge count
-        hidden = reconcile_ice(state, goal)     # ice hidden under blockers, judged by the badge count
-        if hidden and hidden != last_hidden:
-            say(f"Лід під блоками: {hidden} (видимого менше, ніж на значку цілі) — враховую.")
-        last_hidden = hidden
-        goal_s = describe(goal) + (f"  (лишилось: {', '.join(f'{k} {v}' for k, v in goal.left.items())})"
-                                   if goal.left else "") + (f"  (виконано: {', '.join(sorted(goal.done))})"
-                                                            if goal.done else "")
-        if goal_s != last_goal:
-            last_goal = goal_s
-            say(f"Ціль: {goal_s}")
         timed = is_timed(frame)
-        if timed != last_timed:
-            last_timed = timed
-            say("Рівень на час (глибина %d)." % timed_depth if timed else "Рівень на ходи (глибина %d)." % depth)
         left = read_counter(frame, timed)
         sig = (grid.rows, grid.cols, tuple(map(tuple, grid.present)))
         if sig != level_sig or (left is not None and last_left is not None and left > last_left):
@@ -224,19 +259,25 @@ def main() -> None:
             flow = detect_flow(fs, ts, scaled(grid, 0.25)) if len(fs) >= 10 else None
             if flow:
                 say("Рівень з течією фішок (за хвилею підсвічування):\n" + describe_flow(flow, grid))
-        state.flow = flow
-        # a wrong swap costs a move: skip cells that are "some special" of unknown type (maybe a misread)
-        exclude = frozenset() if args.untyped_specials else untyped_special_moves(state)
-        d = timed_depth if timed else depth
-        # nearly done with moves to spare: 2 moves of look-ahead are enough and ~5x faster
-        if not timed and left is not None and left >= 6 and goal.counted() and 0 < sum(goal.left.values()) <= 3:
-            d = min(d, 2)
-        if timed or mc_budget <= 0:     # timed levels: the clock runs while the bot thinks
-            move = best_move(state, goal, d, cfg.beam, exclude,
-                             moves_left=None if timed else left)
+        state, goal, hidden, timed, left, d, exclude = inputs(frame, state, flow)
+        if hidden and hidden != last_hidden:
+            say(f"Лід під блоками: {hidden} (видимого менше, ніж на значку цілі) — враховую.")
+        last_hidden = hidden
+        goal_s = describe(goal) + (f"  (лишилось: {', '.join(f'{k} {v}' for k, v in goal.left.items())})"
+                                   if goal.left else "") + (f"  (виконано: {', '.join(sorted(goal.done))})"
+                                                            if goal.done else "")
+        if goal_s != last_goal:
+            last_goal = goal_s
+            say(f"Ціль: {goal_s}")
+        if timed != last_timed:
+            last_timed = timed
+            say("Рівень на час (глибина %d)." % timed_depth if timed else "Рівень на ходи (глибина %d)." % depth)
+        key = spec_key(seen_key, state, goal, timed, left, d, exclude)
+        if spec["key"] == key:
+            move = spec["fut"].result()         # searched on an identical frame while this one was taken
         else:
-            move = mc_best_move(state, goal, depth, cfg.beam, exclude, moves_left=left,
-                                budget=mc_budget, top=cfg.mc_top)
+            move = search(state, goal, timed, left, d, exclude)
+        spec["key"], spec["fut"] = None, None
         t_think = time.monotonic()
         writer.submit(lambda f=frame, g=grid, st=state, m=move: cv2.imwrite(str(debug / "latest.png"),
                                                                             draw(f, g, st, m)))
@@ -297,7 +338,7 @@ def main() -> None:
             say(f"⏱ чекав стабільне поле {t_stable - t_wait:.1f} с, думав {t_think - t_stable:.1f} с, "
                 f"жест {time.monotonic() - t_sw:.1f} с")
             time.sleep(0.5)
-            settled = wait_stable(cfg, state_of, strict=True)
+            settled = wait_stable(cfg, state_of, strict=True, on_frame=on_frame)
             if (settled is not None and state_of(settled) == seen_key and not timed and left is not None
                     and read_counter(settled, False) == left):
                 # 2026-11-12: one live swipe got no reaction at all (no swap animation, counter kept):
@@ -305,7 +346,7 @@ def main() -> None:
                 say("Гра не прийняла свайп (поле й лічильник ходів ті самі) — повторюю.")
                 swipe(cfg, *pts)
                 time.sleep(0.5)
-                settled = wait_stable(cfg, state_of, strict=True)
+                settled = wait_stable(cfg, state_of, strict=True, on_frame=on_frame)
             if settled is not None and state_of(settled) == seen_key:
                 # The game spends a move even on a swap that matches nothing (user, 2026-11-11),
                 # so an unchanged board means recognition or the simulator is wrong: stop at once.
