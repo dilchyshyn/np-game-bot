@@ -96,9 +96,10 @@ def main() -> None:
     last_goal = None
     last_screen = None
     last_timed = None
+    settled = None             # the stable frame seen right after our own move: reused, not waited for again
     while True:
         t_wait = time.monotonic()
-        frame = wait_stable(cfg, state_of, strict=True)
+        frame, settled = (settled, None) if settled is not None else (wait_stable(cfg, state_of, strict=True), None)
         t_stable = time.monotonic()
         if frame is None:                      # still moving after the timeout
             frame = screenshot(cfg)
