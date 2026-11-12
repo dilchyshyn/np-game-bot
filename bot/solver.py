@@ -616,16 +616,25 @@ def _target_worth(s: State, r: int, c: int, jelly: bool, g: Goal) -> float:
     return w or (1.0 if _is_color(v) else 0.0)
 
 
+# tie-break among equally useful propeller targets: 0 = last cell (default), 1 = first, 2 = middle
+_PROP_VARIANT = 0
+
+
 def _prop_fly(s: State, origin: Cell, n: int, ev: Events, jelly: bool, chain: list,
               carry: int | None = None) -> None:
     """`n` propeller parts each fly to the most useful cell left and hit it (or set off `carry`
     there — a rocket/bomb taken along in a combo)."""
     g = _GOAL or Goal()
     for _ in range(n):
-        best = max(((_target_worth(s, r, c, jelly, g), (r, c)) for r in range(s.R) for c in range(s.C)
-                    if (r, c) != origin), default=(0.0, None))
-        if best[1] is None or best[0] <= 0:
+        cand = [(_target_worth(s, r, c, jelly, g), (r, c)) for r in range(s.R) for c in range(s.C)
+                if (r, c) != origin]
+        top = max((w for w, _ in cand), default=0.0)
+        if top <= 0:
             return
+        ties = sorted(cell for w, cell in cand if w == top)
+        # which of several equally useful cells the game picks is unknown: the default takes the
+        # last one; `wins` claims are re-checked with the first and the middle one (_PROP_VARIANT)
+        best = (top, ties[(-1, 0, len(ties) // 2)[_PROP_VARIANT]])
         if carry is None:
             _blast(s, [best[1]], ev, jelly, chain)
         else:
@@ -813,6 +822,23 @@ def find_moves(s: State, goal: Goal | None = None, final: bool = False) -> list[
     return moves
 
 
+def _wins_whatever_targets(s: State, m: "Move", goal: Goal) -> bool:
+    """A move is claimed to finish the level only if it does so whichever of the equally useful
+    cells the propeller parts fly to (all logs up to 2026-11-12: about 15 "this move wins" claims
+    were wrong, nearly all with specials; run_20261112_180943 moves 18-19: the real parts covered
+    other cells than the simulated ones and the simulated cascade never happened)."""
+    global _PROP_VARIANT
+    try:
+        for v in (1, 2):
+            _PROP_VARIANT = v
+            res = simulate(s, m.a, m.b)
+            if res is None or goal.after(res[1]).known():
+                return False
+    finally:
+        _PROP_VARIANT = 0
+    return True
+
+
 V_WIN = 1000.0     # a move that completes every goal (all counts known) beats any set-up
 
 
@@ -838,7 +864,7 @@ def ranked_moves(s: State, goal: Goal | None = None, depth: int = 2, beam: int =
         return []
     counted = goal.counted()
     for m in moves:
-        m.wins = counted and not goal.after(m.events).known()
+        m.wins = counted and not goal.after(m.events).known() and _wins_whatever_targets(s, m, goal)
         if m.wins:
             m.value = m.score = m.value + V_WIN
     moves.sort(key=lambda m: m.value, reverse=True)

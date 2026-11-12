@@ -508,3 +508,22 @@ def test_propeller_prefers_a_plain_goal_cell_to_a_special():
     g = Goal(jelly=True, left={"jelly": 2})
     assert _target_worth(s, 2, 3, True, g) > _target_worth(s, 2, 0, True, g) > 0
     assert _target_worth(s, 0, 1, True, Goal(colors={1})) == 1.0 < _target_worth(s, 2, 0, True, Goal(colors={1}))
+
+
+def test_win_not_claimed_when_it_depends_on_where_the_propeller_flies():
+    # two uncovered cells far apart, the propeller has 2 parts: it covers both whichever tie it
+    # picks, so the re-check keeps the claim; with 3 uncovered cells no claim
+    from bot.solver import PROP
+    J = [[True] * 5 for _ in range(4)]
+    J[3][0] = J[0][4] = False
+    rows = [[Y, PROP, G, B, P],
+            [G, P, B, Y, R],
+            [P, Y, R, G, B],
+            [B, G, Y, R, G]]
+    s = State([r[:] for r in rows], jelly=[r[:] for r in J])
+    m = best_move(s, Goal(jelly=True, left={"jelly": 2}), depth=1, moves_left=1)
+    assert m.wins
+    J[3][4] = False
+    s = State([r[:] for r in rows], jelly=J)
+    m = best_move(s, Goal(jelly=True, left={"jelly": 3}), depth=1, moves_left=1)
+    assert not m.wins
