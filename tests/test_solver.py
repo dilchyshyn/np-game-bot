@@ -452,3 +452,11 @@ def test_ice_hidden_under_tile():
     plan = glove_plan(st, goal, {k: v or 0 for k, v in read_counts(im).items()},
                       moves_left=read_counter(im, False), width=6)
     assert plan, "gloves + the last move should win"
+
+
+def test_special_cannot_swap_with_cone():
+    # live 2026-11-12: the game ignored a ball↔cone swipe twice (move counter kept)
+    s = State([[0, 1, 2], [3, CONE, BALL], [2, 1, 0]])
+    from bot.solver import simulate
+    assert simulate(s, (1, 1), (1, 2)) is None
+    assert simulate(s, (1, 2), (1, 1)) is None
