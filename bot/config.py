@@ -19,6 +19,10 @@ class Config:
     swipe_ms: int = 150
     stable_diff: float = 1.5      # % змінених пікселів у зоні поля, нижче якого кадри «однакові»
     stable_diff_noisy: float = 2.5  # below this: still if the recognised state repeats on 3 frames
+    # jelly-covered boards with portals (session 5 hang): a glare sweeps the jelly and portals glow,
+    # 3-5 % of a still board keeps changing; below this a board is still if the recognised state
+    # repeats on 4 frames (cascades change cells, so they never look like that for ~1.5 s)
+    stable_diff_busy: float = 8.0
     stable_timeout: float = 8.0
 
     # --- пошук сітки ---

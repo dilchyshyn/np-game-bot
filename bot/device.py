@@ -314,7 +314,8 @@ def wait_stable(cfg: Config, state_of=None, strict: bool = False) -> np.ndarray 
             # the game's own idle hint (pulsing pieces) and portal glow keep 1-1.7% of the board
             # changing forever; such a "noisy but still" board needs one more identical state
             if same and (diff < cfg.stable_diff
-                         or (diff < cfg.stable_diff_noisy and same >= 2 and state_of)):
+                         or (diff < cfg.stable_diff_noisy and same >= 2 and state_of)
+                         or (diff < cfg.stable_diff_busy and same >= 3 and state_of)):
                 return cur
             if time.monotonic() > deadline:
                 return None if strict else cur
