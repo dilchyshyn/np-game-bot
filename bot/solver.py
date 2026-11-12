@@ -607,7 +607,12 @@ def _target_worth(s: State, r: int, c: int, jelly: bool, g: Goal) -> float:
     if s.ov[r][c] & CAGE:
         w += 15.0
     if is_special(v):
-        w += 50.0
+        # the game's propellers fly to plain goal cells, not into specials (2026-11-12, level with
+        # jelly, run_20261112_180943 moves 17-18: a special that looked uncovered scored 150 here,
+        # the simulated parts set it off and chained, "this move wins" three times in vain; the real
+        # parts each covered one plain cell). A goal-useful special ranks just below a plain one;
+        # a special stays a fallback target when nothing helps the goal.
+        return w - 1.0 if w else 50.0
     return w or (1.0 if _is_color(v) else 0.0)
 
 

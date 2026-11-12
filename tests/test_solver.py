@@ -494,3 +494,17 @@ def test_portal_ring_is_refilled_not_circled():
     s1.portals = {(3, 0): (0, 0)}                       # a column feeding itself
     gravity(s1)
     assert [row[0] for row in s1.t] == [UNKNOWN, UNKNOWN, UNKNOWN, R]
+
+
+def test_propeller_prefers_a_plain_goal_cell_to_a_special():
+    # run_20261112_180943 moves 17-18: the game's propeller parts covered plain jelly cells, never
+    # set off a special that merely looked uncovered (the simulator did, and chained)
+    from bot.solver import PROP, _target_worth
+    J = [[True] * 4 for _ in range(3)]
+    J[2][0] = J[2][3] = False
+    s = State([[Y, G, B, P],
+               [G, B, Y, R],
+               [PROP, Y, R, G]], jelly=J)
+    g = Goal(jelly=True, left={"jelly": 2})
+    assert _target_worth(s, 2, 3, True, g) > _target_worth(s, 2, 0, True, g) > 0
+    assert _target_worth(s, 0, 1, True, Goal(colors={1})) == 1.0 < _target_worth(s, 2, 0, True, Goal(colors={1}))
