@@ -382,6 +382,30 @@ def _item_depth(s: State) -> int:
     return sum(_progress(s, r, c) for r, c in _items(s))
 
 
+def _portal_feeds(s: State) -> dict[Cell, Cell]:
+    """Entry cell -> exit cell, without loops. A closed ring of portals (an exit whose column leads
+    back to the entry through other portals, e.g. after a misread pairing) has no refill: a piece
+    would circle in it forever and gravity() spun to its cap on every call (likely cause of the live
+    hang on 2026-11-12). Such an entry is refilled from above like an ordinary column top."""
+    feeds = {e: x for x, e in s.portals.items()}
+    if not feeds:
+        return feeds
+
+    def top(r: int, c: int) -> Cell:                      # top cell of the segment holding (r, c)
+        while r > 0 and s.t[r - 1][c] is not None:
+            r -= 1
+        return r, c
+
+    for e in list(feeds):
+        seen, cur = set(), e
+        while cur in feeds and cur not in seen:
+            seen.add(cur)
+            cur = top(*feeds[cur])
+        if cur in seen:                                   # the chain from e runs into a ring
+            del feeds[cur]
+    return feeds
+
+
 def gravity(s: State) -> None:
     """Pieces fall straight down. The top cell of a segment is refilled with UNKNOWN, unless it is
     a portal entry: then it takes the piece from the portal exit (bottom of another column), which
@@ -391,7 +415,7 @@ def gravity(s: State) -> None:
         return
     t = s.t
     stop = WALL_BLOCKS_FALL and bool(s.walls)
-    feeds = {e: x for x, e in s.portals.items()}          # entry cell -> exit cell
+    feeds = _portal_feeds(s)                              # entry cell -> exit cell
     moved = True
     passes = 0
     # a hard cap: on 2026-11-12 the bot hung for minutes inside this loop on a portal level (state not

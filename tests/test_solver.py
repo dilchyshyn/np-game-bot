@@ -477,3 +477,20 @@ def test_jelly_hidden_under_specials_by_badge_count():
     s2 = State([row[:] for row in s.t], jelly=J2)
     s2.jelly[0][0] = False
     assert reconcile_jelly(s2, Goal(jelly=True, left={"jelly": 2})) == 0   # counts agree: untouched
+
+
+def test_portal_ring_is_refilled_not_circled():
+    # two columns whose exits feed each other's tops: no refill anywhere, a piece used to circle
+    # until gravity()'s pass cap and stay hanging mid-column
+    from bot.solver import _portal_feeds
+    E = EMPTY
+    s = State([[R, E], [E, E], [E, Y], [E, E]])
+    s.portals = {(3, 0): (0, 1), (3, 1): (0, 0)}
+    assert len(_portal_feeds(s)) == 1
+    gravity(s)
+    assert EMPTY not in s.t[0] + s.t[1] + s.t[2] + s.t[3]
+    assert s.t[3][0] == R or s.t[3][1] == R             # pieces rest at the bottom
+    s1 = State([[R], [E], [E], [E]])
+    s1.portals = {(3, 0): (0, 0)}                       # a column feeding itself
+    gravity(s1)
+    assert [row[0] for row in s1.t] == [UNKNOWN, UNKNOWN, UNKNOWN, R]
