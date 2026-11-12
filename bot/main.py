@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import select
@@ -167,6 +168,10 @@ def main() -> None:
     last_left = None
     level_sig, flow, flow_checks = None, None, 0
     ring = None if args.no_flow else FrameRing(cfg)
+    if ring:
+        # the stream's screenrecord kept running on the phone after Ctrl+C / SystemExit (2026-11-12:
+        # phone at 45 °C): close it on any exit
+        atexit.register(ring.close)
     stuck = 0                  # hints in a row whose move scores no goal unit (reset on a new level)
     last_goal = None
     last_screen = None
