@@ -140,6 +140,21 @@ def _merge_close(boxes: list, dist: float) -> list:
     return out
 
 
+def _lattice_step(pts: np.ndarray, pitch: float, side: float) -> float:
+    def misfit(p: float) -> float:
+        off = []
+        for k in (0, 1):
+            v = pts[:, k] - pts[0, k]
+            off.append(np.abs(v / p - np.round(v / p)))
+        return float(np.mean(np.concatenate(off)))
+    if misfit(pitch) < 0.08:
+        return pitch
+    for p in (pitch / np.sqrt(2), pitch / np.sqrt(5), pitch / 2, pitch / 3):
+        if p > side * 0.95 and misfit(p) < 0.08:
+            return float(p)
+    return pitch
+
+
 def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
     """Повертає Grid або None, якщо на кадрі немає ігрового поля."""
     x0, y0, x1, y1 = _roi(img, cfg.board_roi)
@@ -180,6 +195,10 @@ def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
     diag = (np.abs(nn[:, 0]) > 0.4 * pitch) & (np.abs(nn[:, 1]) > 0.4 * pitch)
     if diag.mean() > 0.5:
         pitch /= np.sqrt(2)
+    # sparse boards (white tiles everywhere, 2026-11-13: nearest pieces 2 cells or a knight's move
+    # apart): the nearest-neighbour step is a multiple of the pitch; take the largest candidate
+    # that puts every piece on the lattice
+    pitch = _lattice_step(pts, pitch, side)
     if not side * 0.95 < pitch < side * 1.8:
         return None
     ox, oy, pitch = _fit_lattice(pts, pitch)

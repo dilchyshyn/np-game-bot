@@ -8,7 +8,7 @@ from bot.classify import classify_cells
 from bot.config import Config
 from bot.goal import read_goal
 from bot.grid import detect_grid
-from bot.solver import (BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, PROP, ROCKET_V, best_move,
+from bot.solver import (BALL, BLOCK, BOMB, CAGE, EMPTY, ICE, ITEM, PROP, ROCKET_V, best_move,
                         is_special)
 
 DATA = Path(__file__).parent / "data"
@@ -286,3 +286,11 @@ def test_inert_grey_boxes_are_holes():
     img, cfg, g, s = load("a_inert_boxes.png")
     assert all(s.t[r][c] is None for r, c in [(0, 5), (4, 0), (4, 5), (4, 10), (8, 5)])
     assert s.t[8][1:5] == [BLOCK] * 4 and s.hp[8][1:5] == [1, 2, 2, 1]
+
+
+def test_sparse_board_pitch():
+    # white tiles almost everywhere: nearest pieces are a knight's move apart, the step looked
+    # sqrt(2) too big and the bot swiped a 7x8 phantom grid (2026-11-13)
+    img, cfg, grid, s = load("sparse_tiles.png")
+    assert (grid.rows, grid.cols) == (9, 11)
+    assert s.t[1][5] == BALL
