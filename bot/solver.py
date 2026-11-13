@@ -676,7 +676,6 @@ def _prop_fly(s: State, origin: Cell, n: int, ev: Events, jelly: bool, chain: li
             _blast(s, [best[1]], ev, jelly, chain)
         else:
             _fire(s, best[1], carry, ev, chain)
-            return
 
 
 def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int | None = None) -> None:
@@ -726,8 +725,10 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
         _blast(s, [cell] + _cross(cell), ev, jelly, chain)
         _prop_fly(s, cell, 2 * PROP_TARGETS, ev, jelly, chain)
     elif PROP in kinds:                                # the propeller carries the other special
+        # user 2026-11-13: bomb + propeller gives "2 bombs and a propeller" — the propeller splits
+        # as usual and each part carries the special (was: one carried special)
         _blast(s, [cell] + _cross(cell), ev, jelly, chain)
-        _prop_fly(s, cell, 1, ev, jelly, chain, carry=k1 if k2 == PROP else k2)
+        _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain, carry=k1 if k2 == PROP else k2)
     elif k1 == BOMB and k2 == BOMB:                    # 7x7 (bot recording 2026-11-12, user)
         _blast(s, _area(cell, 3), ev, jelly, chain)
     elif BOMB in kinds:                                # rocket + bomb: three rows and three columns
