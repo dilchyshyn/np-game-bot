@@ -88,7 +88,10 @@ def classify_patch(cen: Feat, ring: Feat, light: bool = False) -> tuple[int | No
         return BLOCK, 0, jelly or ring.frac(JELLY) > 0.06, 1, False   # камінь / біла плитка
     fr = [cen.frac(b) for b in PIECE_HUES]
     best = int(np.argmax(fr))
-    if fr[best] > (0.35 if cage else 0.6):
+    # caged piece 0.47-0.66 with no other hue; a caged rocket shows 0.31-0.36 blue plus 0.18 yellow
+    # and was read as a blue piece (2026-11-13, a swap the game refused)
+    second = sorted(fr)[-2]
+    if fr[best] > (0.4 if cage else 0.6) and not (cage and second > 0.1):
         thick = ice and light and ring.mean_s(ICE2_HUE) < ICE2_SAT_MAX
         return best, (CAGE if cage else 0) | (ICE if ice else 0) | (ICE2 if thick else 0), jelly, 0, False
     if cen.frac(ICE_BODY) > 0.5:
