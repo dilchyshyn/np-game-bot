@@ -84,10 +84,10 @@ FUTURE = 0.5   # вага наступних ходів: нові фігурки
 
 
 class State:
-    __slots__ = ("t", "ov", "hp", "jelly", "iceblocks", "walls", "portals", "flow", "R", "C")
+    __slots__ = ("t", "ov", "hp", "jelly", "iceblocks", "walls", "portals", "flow", "nojelly", "R", "C")
 
     def __init__(self, t, ov=None, hp=None, jelly=None, iceblocks=(), walls=frozenset(), portals=None,
-                 flow=None):
+                 flow=None, nojelly=frozenset()):
         self.R, self.C = len(t), len(t[0])
         self.t = [list(row) for row in t]
         self.ov = [list(row) for row in ov] if ov else [[0] * self.C for _ in range(self.R)]
@@ -97,9 +97,12 @@ class State:
         self.walls = frozenset(walls)          # {frozenset({cell_a, cell_b}), ...}, never changes
         self.portals = portals or {}           # exit cell (bottom of a column) -> entry cell, never changes
         self.flow = flow or None               # cell -> (dr, dc) where its piece falls; None = straight down
+        # cells the jelly goal does not count (`reconcile_jelly`): never covered, never spread from
+        self.nojelly = frozenset(nojelly)
 
     def copy(self) -> "State":
-        return State(self.t, self.ov, self.hp, self.jelly, self.iceblocks, self.walls, self.portals, self.flow)
+        return State(self.t, self.ov, self.hp, self.jelly, self.iceblocks, self.walls, self.portals, self.flow,
+                     self.nojelly)
 
     def key(self):
         return (tuple(map(tuple, self.t)), tuple(map(tuple, self.ov)),
@@ -469,27 +472,42 @@ def _hit_blocks(s: State, cells: set[Cell], ev: Events) -> None:
 
 
 def reconcile_jelly(s: State, g: "Goal") -> int:
-    """Crates hide the jelly under them (their bars cover the cell rim). If more cells look uncovered
-    than the goal badge says are left, the extra ones hide under crates: mark caged cells covered
-    (level 46: 6 cells looked uncovered with badge 3 — two were crates; the bot claimed "this move
-    wins" by covering a crate cell). Special pieces hide the rim the same way (level 46: a rocket
-    cell looked uncovered); if there are still too many uncovered cells after the crates, all
-    special cells are marked covered — cautious: fewer counted units, never a false "wins".
+    """More cells look uncovered than the goal badge says are left: some cells don't count. Which
+    ones is found by size: the group (or union of groups) of caged cells, 3-hit tiles (steel
+    grating) and special pieces whose size equals the surplus exactly. Those cells go to
+    `s.nojelly`: never counted, never spreading jelly. Evidence: level 46 (crates: the jelly is
+    hidden under them, 2 crates = surplus 2), level 65 2026-11-13 (5 grated tiles = surplus 5;
+    the old rule marked caged rockets "covered", their simulated blasts spread phantom jelly and
+    the bot chased it for 28 moves, level lost). Without an exact match the old order is kept
+    (caged, then specials), still as `nojelly` (cautious: fewer units, no phantom spread).
     Returns how many cells were marked."""
     left = g.left.get("jelly") if g.jelly else None
     if left is None:
         return 0
     open_ = [(r, c) for r in range(s.R) for c in range(s.C)
-             if s.t[r][c] is not None and not s.jelly[r][c]]
-    n = 0
-    for hides in (lambda r, c: s.ov[r][c] & CAGE, lambda r, c: is_special(s.t[r][c])):
-        if len(open_) - n <= left:
+             if s.t[r][c] is not None and not s.jelly[r][c] and (r, c) not in s.nojelly]
+    surplus = len(open_) - left
+    if surplus <= 0:
+        return 0
+    groups = [
+        [x for x in open_ if s.ov[x[0]][x[1]] & CAGE],
+        [x for x in open_ if s.t[x[0]][x[1]] == BLOCK and s.hp[x[0]][x[1]] >= 3],
+        [x for x in open_ if is_special(s.t[x[0]][x[1]]) and not s.ov[x[0]][x[1]] & CAGE],
+    ]
+    pick = None
+    for mask in (1, 2, 4, 3, 5, 6, 7):             # single groups first, specials last
+        cells = {x for k, grp in enumerate(groups) if mask >> k & 1 for x in grp}
+        if cells and len(cells) == surplus:
+            pick = cells
             break
-        for r, c in open_:
-            if not s.jelly[r][c] and hides(r, c):
-                s.jelly[r][c] = True
-                n += 1
-    return n
+    if pick is None:                               # no exact match: caged, then specials, while needed
+        pick = set()
+        for grp in (groups[0], groups[2]):
+            if len(open_) - len(pick) <= left:
+                break
+            pick |= set(grp)
+    s.nojelly = s.nojelly | frozenset(pick)
+    return len(pick)
 
 
 def reconcile_ice(s: State, g: "Goal") -> int:
@@ -532,7 +550,7 @@ def _blast(s: State, cells, ev: Events, jelly: bool, chain: list) -> None:
         if not s.inside(r, c) or s.t[r][c] is None:
             continue
         v = s.t[r][c]
-        if jelly and BLAST_JELLY and not s.jelly[r][c] and v != BLOCK:
+        if jelly and BLAST_JELLY and not s.jelly[r][c] and v != BLOCK and (r, c) not in s.nojelly:
             s.jelly[r][c] = True
             ev.jelly += 1
         if s.ov[r][c] & ICE and not s.ov[r][c] & CAGE and v != BLOCK:   # a blocker shields its ice
@@ -596,7 +614,7 @@ def _target_worth(s: State, r: int, c: int, jelly: bool, g: Goal) -> float:
     if v is None or v == EMPTY:
         return 0.0
     w = 0.0
-    if g.jelly and jelly and BLAST_JELLY and not s.jelly[r][c] and v != BLOCK:
+    if g.jelly and jelly and BLAST_JELLY and not s.jelly[r][c] and v != BLOCK and (r, c) not in s.nojelly:
         w += 100.0
     if g.ice and (s.ov[r][c] & ICE or (r, c) in s.iceblocks):
         w += 100.0
@@ -657,7 +675,9 @@ def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int 
         _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain)
     elif kind == BALL:
         colour = _most_common_colour(s) if colour is None else colour
-        _blast(s, [(i, j) for i in range(s.R) for j in range(s.C) if s.t[i][j] == colour], ev, jelly, chain)
+        # a ball does not spread jelly over the colour it clears: level 65 (2026-11-13) a ball tapped
+        # on the only jelly cell cleared a colour and the badge stayed 73 (simulated: +20)
+        _blast(s, [(i, j) for i in range(s.R) for j in range(s.C) if s.t[i][j] == colour], ev, False, chain)
     else:
         ev.activated += 1                              # type not recognised: constant worth
 
@@ -718,7 +738,7 @@ def resolve(s: State, ev: Events, origin: tuple[Cell, Cell] | None = None) -> No
         for grp, shape in groups:
             if any(s.jelly[r][c] for r, c in grp):
                 for r, c in grp:
-                    if not s.jelly[r][c]:
+                    if not s.jelly[r][c] and (r, c) not in s.nojelly:
                         s.jelly[r][c] = True
                         ev.jelly += 1
             for r, c in grp:

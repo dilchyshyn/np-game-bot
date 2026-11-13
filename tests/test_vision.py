@@ -276,7 +276,8 @@ def test_jelly_around_white_tiles_and_under_crates():
     img, cfg, g, s = load("a_jelly_tile.png")
     goal = read_goal(img, cfg)
     reconcile_jelly(s, goal)
-    open_ = [(r, c) for r in range(s.R) for c in range(s.C) if s.t[r][c] is not None and not s.jelly[r][c]]
+    open_ = [(r, c) for r in range(s.R) for c in range(s.C)
+             if s.t[r][c] is not None and not s.jelly[r][c] and (r, c) not in s.nojelly]
     assert goal.left == {"jelly": 1} and open_ == [(8, 8)]
 
 

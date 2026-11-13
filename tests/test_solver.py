@@ -472,10 +472,9 @@ def test_jelly_hidden_under_specials_by_badge_count():
                [G, B, Y, R],
                [P, Y, R, G]], jelly=J)
     assert reconcile_jelly(s, Goal(jelly=True, left={"jelly": 1})) == 1
-    assert s.jelly[0][0] and not s.jelly[2][3]
+    assert s.nojelly == {(0, 0)} and not s.jelly[2][3]
     J2 = [row[:] for row in J]
     s2 = State([row[:] for row in s.t], jelly=J2)
-    s2.jelly[0][0] = False
     assert reconcile_jelly(s2, Goal(jelly=True, left={"jelly": 2})) == 0   # counts agree: untouched
 
 
@@ -527,3 +526,23 @@ def test_win_not_claimed_when_it_depends_on_where_the_propeller_flies():
     s = State([r[:] for r in rows], jelly=J)
     m = best_move(s, Goal(jelly=True, left={"jelly": 3}), depth=1, moves_left=1)
     assert not m.wins
+
+
+def test_jelly_surplus_matched_by_group_size_and_no_phantom_spread():
+    # level 65 (2026-11-13): 5 grated 3-hit tiles = surplus 5; the old rule marked a caged rocket
+    # "covered", and its simulated blast spread phantom jelly for 28 moves
+    from bot.solver import reconcile_jelly, simulate
+    J = [[False] * 4 for _ in range(4)]
+    J[3][0] = True
+    t = [[ROCKET_H, Y, G, B],
+         [BLOCK, BLOCK, Y, R],
+         [P, Y, R, G],
+         [G, B, P, Y]]
+    hp = [[0, 0, 0, 0], [3, 3, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
+    ov = [[CAGE, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
+    s = State(t, ov=ov, hp=hp, jelly=J)
+    assert reconcile_jelly(s, Goal(jelly=True, left={"jelly": 13})) == 2
+    assert s.nojelly == {(1, 0), (1, 1)} and not s.jelly[0][0]
+    s.jelly[0][0] = False
+    res = simulate(s.copy(), (2, 0), (2, 1))
+    assert res is None or res[1].jelly == 0                 # no jelly reachable from those moves
