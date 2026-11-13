@@ -294,3 +294,11 @@ def test_sparse_board_pitch():
     img, cfg, grid, s = load("sparse_tiles.png")
     assert (grid.rows, grid.cols) == (9, 11)
     assert s.t[1][5] == BALL
+
+
+def test_sparse_board_mixed_steps():
+    # nearest pieces 1 and sqrt(2) cells apart: the median step (128) fit no lattice, the bot read
+    # an 8x9 grid and its tap landed on the ball by chance (level 87, 2026-11-13)
+    img, cfg, grid, s = load("sparse_tiles_mixed.png")
+    assert (grid.rows, grid.cols) == (9, 11)
+    assert s.t[1][5] == BALL

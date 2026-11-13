@@ -152,7 +152,12 @@ def _lattice_step(pts: np.ndarray, pitch: float, side: float) -> float:
     for p in (pitch / np.sqrt(2), pitch / np.sqrt(5), pitch / 2, pitch / 3):
         if p > side * 0.95 and misfit(p) < 0.08:
             return float(p)
-    return pitch
+    # mixed neighbour steps (1 and sqrt(2) cells, level 87 frame 64: median 128 for a 103 pitch):
+    # scan the plausible range for the step that fits the pieces best
+    cands = np.arange(side * 1.0, side * 1.6, 0.5)
+    errs = [misfit(p) for p in cands]
+    k = int(np.argmin(errs))
+    return float(cands[k]) if errs[k] < 0.08 else pitch
 
 
 def detect_grid(img: np.ndarray, cfg: Config) -> Grid | None:
