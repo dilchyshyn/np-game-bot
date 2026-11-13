@@ -682,6 +682,11 @@ def _prop_fly(s: State, origin: Cell, n: int, ev: Events, jelly: bool, chain: li
             _fire(s, best[1], carry, ev, chain)
 
 
+def _jelly_in(s: State, cells) -> bool:
+    """Any jelly in a rocket's path or a bomb's square: the whole blast area gets jelly (user)."""
+    return any(0 <= i < s.R and 0 <= j < s.C and s.jelly[i][j] for i, j in cells)
+
+
 def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int | None = None) -> None:
     """One special going off at `cell` (already removed from the board)."""
     r, c = cell
@@ -690,10 +695,10 @@ def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int 
         # user 2026-11-13: a rocket off jelly still covers its whole path when any cell on the path
         # has jelly
         path = [(r, k) for k in range(s.C)] if kind == ROCKET_H else [(k, c) for k in range(s.R)]
-        jelly = jelly or any(s.jelly[i][j] for i, j in path)
-        _blast(s, path, ev, jelly, chain)
-    elif kind == BOMB:
-        _blast(s, _area(cell, 1), ev, jelly, chain)
+        _blast(s, path, ev, jelly or _jelly_in(s, path), chain)
+    elif kind == BOMB:                                 # same for a bomb's 3x3 (user 2026-11-13)
+        area = _area(cell, 1)
+        _blast(s, area, ev, jelly or _jelly_in(s, area), chain)
     elif kind == PROP:
         _blast(s, [cell] + (_cross(cell) if PROP_CROSS else []), ev, jelly, chain)
         _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain)
@@ -746,12 +751,14 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
         _blast(s, [cell] + (_cross(cell) if PROP_CROSS else []), ev, jelly, chain)
         _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain, carry=k1 if k2 == PROP else k2)
     elif k1 == BOMB and k2 == BOMB:                    # 7x7 (bot recording 2026-11-12, user)
-        _blast(s, _area(cell, 3), ev, jelly, chain)
+        area = _area(cell, 3)
+        _blast(s, area, ev, jelly or _jelly_in(s, area), chain)
     elif BOMB in kinds:                                # rocket + bomb: three rows and three columns
-        _blast(s, [(i, j) for i in range(s.R) for j in range(s.C) if abs(i - r) <= 1 or abs(j - c) <= 1],
-               ev, jelly, chain)
+        area = [(i, j) for i in range(s.R) for j in range(s.C) if abs(i - r) <= 1 or abs(j - c) <= 1]
+        _blast(s, area, ev, jelly or _jelly_in(s, area), chain)
     else:                                              # rocket + rocket: row and column
-        _blast(s, [(r, k) for k in range(s.C)] + [(k, c) for k in range(s.R)], ev, jelly, chain)
+        area = [(r, k) for k in range(s.C)] + [(k, c) for k in range(s.R)]
+        _blast(s, area, ev, jelly or _jelly_in(s, area), chain)
 
 
 def _run_chain(s: State, ev: Events, chain: list) -> None:
