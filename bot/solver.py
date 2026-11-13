@@ -510,6 +510,25 @@ def reconcile_jelly(s: State, g: "Goal") -> int:
     return len(pick)
 
 
+def part_goal(s: State, g: "Goal") -> tuple["Goal", int]:
+    """Jelly levels made of several boards in a row (user, 2026-11-13: the game doesn't show it, but
+    the badge then asks for more jelly than this board has open cells). The search then plays for
+    this board: its goal is the open cells here, so covering them all scores as a win.
+    Returns (goal for this board, estimated number of boards incl. this one; 1 = ordinary level)."""
+    left = g.left.get("jelly") if g.jelly else None
+    if left is None:
+        return g, 1
+    open_ = sum(1 for r in range(s.R) for c in range(s.C)
+                if s.t[r][c] is not None and s.t[r][c] != OUT and not s.jelly[r][c] and (r, c) not in s.nojelly)
+    cells = sum(1 for r in range(s.R) for c in range(s.C)
+                if s.t[r][c] is not None and s.t[r][c] != OUT and (r, c) not in s.nojelly)
+    if open_ <= 0 or left <= open_:
+        return g, 1
+    part = Goal(set(g.colors), g.ice, g.jelly, g.blocks, g.drop, dict(g.left), set(g.done))
+    part.left["jelly"] = open_
+    return part, 1 + -(-(left - open_) // max(cells, 1))
+
+
 def reconcile_ice(s: State, g: "Goal") -> int:
     """Blockers (white tiles, stone, crates' blocks) hide the ice under them. If the visible ice
     (hits: thick = 2) is less than the goal badge, the rest is under blockers; when there are no

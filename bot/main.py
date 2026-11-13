@@ -30,7 +30,7 @@ from .digits import read_counter
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
 from .screen import classify_screen, is_timed, play_button, win_button
-from .solver import best_glove, best_move, reconcile_ice, reconcile_jelly, glove_plan, goal_units, mc_best_move, untyped_special_moves
+from .solver import best_glove, best_move, reconcile_ice, reconcile_jelly, part_goal, glove_plan, goal_units, mc_best_move, untyped_special_moves
 
 
 def main() -> None:
@@ -119,6 +119,7 @@ def main() -> None:
     def save(path, img, png=1):
         writer.submit(cv2.imwrite, str(path), img, [cv2.IMWRITE_PNG_COMPRESSION, png])
 
+    parts_said = {}                         # level → board count already announced
     refused = set()                         # taps on a special the game ignored, this level only
 
     def inputs(img, st, flow):
@@ -128,6 +129,10 @@ def main() -> None:
         goal = fixed_goal or read_goal(img, cfg)
         reconcile_jelly(st, goal)               # jelly hidden under crates, judged by the badge count
         hidden = reconcile_ice(st, goal)        # ice hidden under blockers, judged by the badge count
+        goal, parts = part_goal(st, goal)      # badge > open cells here: more boards follow
+        if parts > 1 and parts_said.get(level_sig) != parts:
+            parts_said[level_sig] = parts
+            say(f"Рівень із кількох частин (~{parts}): желе треба більше, ніж клітинок на цьому полі — граю на закриття цієї частини.")
         st.flow = flow
         timed = is_timed(img)
         left = read_counter(img, timed)
