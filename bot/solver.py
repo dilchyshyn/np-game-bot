@@ -658,13 +658,13 @@ _PROP_VARIANT = 0
 
 
 def _prop_fly(s: State, origin: Cell, n: int, ev: Events, jelly: bool, chain: list,
-              carry: int | None = None) -> None:
+              carry: int | None = None, taken: set | None = None) -> None:
     """`n` propeller parts each fly to the most useful cell left and hit it (or set off `carry`
     there — a rocket/bomb taken along in a combo)."""
     g = _GOAL or Goal()
     for _ in range(n):
         cand = [(_target_worth(s, r, c, jelly, g), (r, c)) for r in range(s.R) for c in range(s.C)
-                if (r, c) != origin]
+                if (r, c) != origin and (taken is None or (r, c) not in taken)]
         top = max((w for w, _ in cand), default=0.0)
         if top <= 0:
             return
@@ -672,6 +672,8 @@ def _prop_fly(s: State, origin: Cell, n: int, ev: Events, jelly: bool, chain: li
         # which of several equally useful cells the game picks is unknown: the default takes the
         # last one; `wins` claims are re-checked with the first and the middle one (_PROP_VARIANT)
         best = (top, ties[(-1, 0, len(ties) // 2)[_PROP_VARIANT]])
+        if taken is not None:
+            taken.add(best[1])
         if carry is None:
             _blast(s, [best[1]], ev, jelly, chain)
         else:
@@ -724,10 +726,11 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
         cells = [(i, j) for i in range(s.R) for j in range(s.C) if s.t[i][j] == colour]
         _blast(s, cells, ev, jelly, chain)
         ev.bonus += 60.0 * len(cells)
+        taken = set()          # user: one propeller per target cell (a 2-hit tile gets only one)
         for x in cells:
             kind = other                               # user: a vertical rocket spawns vertical ones
             if kind == PROP:
-                _prop_fly(s, x, 1, ev, jelly, chain)
+                _prop_fly(s, x, 1, ev, jelly, chain, taken=taken)
             else:
                 _fire(s, x, kind, ev, chain)
     elif k1 == PROP and k2 == PROP:
