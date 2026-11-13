@@ -119,6 +119,8 @@ def main() -> None:
     def save(path, img, png=1):
         writer.submit(cv2.imwrite, str(path), img, [cv2.IMWRITE_PNG_COMPRESSION, png])
 
+    refused = set()                         # taps on a special the game ignored, this level only
+
     def inputs(img, st, flow):
         """Everything the move search depends on, read from one frame: (state with hidden jelly/ice
         and flow, goal, hidden-ice count, timed, moves/seconds left, depth, excluded cells)."""
@@ -130,7 +132,7 @@ def main() -> None:
         timed = is_timed(img)
         left = read_counter(img, timed)
         # a wrong swap costs a move: skip cells that are "some special" of unknown type (maybe a misread)
-        exclude = frozenset() if args.untyped_specials else untyped_special_moves(st)
+        exclude = (frozenset() if args.untyped_specials else untyped_special_moves(st)) | frozenset(refused)
         d = timed_depth if timed else depth
         # nearly done with moves to spare: 2 moves of look-ahead are enough and ~5x faster
         if not timed and left is not None and left >= 6 and goal.counted() and 0 < sum(goal.left.values()) <= 3:
@@ -287,6 +289,7 @@ def main() -> None:
         sig = (grid.rows, grid.cols, tuple(map(tuple, grid.present)))
         if sig != level_sig or (left is not None and last_left is not None and left > last_left):
             level_sig, flow, flow_checks, stuck = sig, None, 0, 0           # a new level
+            refused.clear()
         if ring and flow is None and flow_checks < 3 and not timed:
             ring.resume()                       # no-op unless the level changed without a menu between
             # the game shows the flow as a wave of growing cells at the level start (user): look for
@@ -400,6 +403,12 @@ def main() -> None:
                 swipe(cfg, *pts, mode="input")  # the proven gesture, whatever --swipe-mode says
                 time.sleep(0.5)
                 settled = wait_stable(cfg, state_of, strict=True, on_frame=on_frame)
+            if settled is not None and state_of(settled) == seen_key and move.a == move.b:
+                # 2026-11-13 (level 46): the game ignored a tap on a special twice; no move was spent.
+                # Do not tap that cell again on this level — look for another move.
+                refused.add((move.a, move.b))
+                say(f"Гра не прийняла тап на {move.a} (двічі) — більше туди не тапаю на цьому рівні.")
+                continue
             if settled is not None and state_of(settled) == seen_key:
                 # The game spends a move even on a swap that matches nothing (user, 2026-11-11),
                 # so an unchanged board means recognition or the simulator is wrong: stop at once.
