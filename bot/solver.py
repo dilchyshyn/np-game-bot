@@ -933,6 +933,11 @@ def ranked_moves(s: State, goal: Goal | None = None, depth: int = 2, beam: int =
         m.wins = counted and not goal.after(m.events).known() and _wins_whatever_targets(s, m, goal)
         if m.wins:
             m.value = m.score = m.value + V_WIN
+    if goal.jelly:
+        base = jelly_potential(s, goal)
+        for m in moves:
+            if not m.wins and moves_left != 1:
+                m.value = m.score = m.value + V_POTENTIAL * (jelly_potential(m.after, goal.after(m.events)) - base)
     moves.sort(key=lambda m: m.value, reverse=True)
     # a move that finishes the level right now is the best move: no deeper search (user, 2026-11-12:
     # "think less at the end"; the search below never looks past a winning move anyway)
@@ -945,6 +950,38 @@ def ranked_moves(s: State, goal: Goal | None = None, depth: int = 2, beam: int =
             if nxt:
                 m.score = m.value + FUTURE * nxt.score
     return moves
+
+
+# jelly endgame (user 2026-11-13, level 86 lost with 4 hard-to-reach cells and 12 idle moves): when
+# few uncovered cells are left, a special that can later cover them is worth part of a jelly unit
+# per cell — propeller (flies anywhere), rocket whose line holds them, bomb next to them, ball
+JELLY_ENDGAME_CELLS = 8
+V_POTENTIAL = 60.0
+
+
+def jelly_potential(s: State, g: Goal) -> float:
+    """Most uncovered goal cells one special now on the board could cover (jelly goal only)."""
+    if not g.jelly:
+        return 0.0
+    open_ = {(r, c) for r in range(s.R) for c in range(s.C)
+             if s.t[r][c] is not None and s.t[r][c] != BLOCK and not s.jelly[r][c] and (r, c) not in s.nojelly}
+    if not open_ or len(open_) > JELLY_ENDGAME_CELLS:
+        return 0.0
+    best = 0
+    for r in range(s.R):
+        for c in range(s.C):
+            v = s.t[r][c]
+            if v is None or not is_special(v) or s.ov[r][c] & CAGE:
+                continue
+            if v == PROP or v == BALL:
+                n = min(len(open_), PROP_TARGETS) if s.jelly[r][c] else 0
+            else:
+                area = ([(r, k) for k in range(s.C)] if v == ROCKET_H else
+                        [(k, c) for k in range(s.R)] if v == ROCKET_V else
+                        _area((r, c), 1) if v == BOMB else [])
+                n = len(open_.intersection(area)) if (s.jelly[r][c] or _jelly_in(s, area)) else 0
+            best = max(best, n)
+    return float(min(best, len(open_)))
 
 
 def _colours_on(s: State) -> list[int]:
