@@ -571,7 +571,10 @@ def _blast(s: State, cells, ev: Events, jelly: bool, chain: list) -> None:
         if not s.inside(r, c) or s.t[r][c] is None:
             continue
         v = s.t[r][c]
-        if jelly and BLAST_JELLY and not s.jelly[r][c] and v != BLOCK and (r, c) not in s.nojelly:
+        # a caged cell gets no jelly from a blast: the blast only breaks the cage, the piece (a
+        # special too) stays and the cell stays uncovered (user 2026-11-13)
+        if (jelly and BLAST_JELLY and not s.jelly[r][c] and v != BLOCK and (r, c) not in s.nojelly
+                and not s.ov[r][c] & CAGE):
             s.jelly[r][c] = True
             ev.jelly += 1
         if s.ov[r][c] & ICE and not s.ov[r][c] & CAGE and v != BLOCK:   # a blocker shields its ice
