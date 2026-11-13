@@ -31,6 +31,9 @@ On Windows use `.venv\Scripts\python` instead of `.venv/bin/python`.
   when the user asks for it. Gloves are scarce (per account): `tools.glove_test` only on request.
 - Watch the phone's temperature in long live runs (`adb shell dumpsys battery | grep temperature`,
   tenths of °C): pause above ~43 °C.
+- Lives (hearts, N/3 in the menu): a lost level costs one. Do not start a live run at 1/3 unless
+  the user says so. After a stop on "Діалог поверх гри", look at the phone screen before any restart
+  (it may be a real loss, or a prize-ticket window after a win).
 - Run the bot with stderr kept (`2>debug/bot_stderr.txt`), never `2>/dev/null`: a crash must be
   explainable afterwards.
 - Run `pytest -q` before every commit and commit only if it passes.

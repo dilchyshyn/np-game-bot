@@ -181,6 +181,8 @@ Safety rules the bot follows:
 - a lost level (the dimmed dialog with "Грати ще") stops it for good, it never retries;
 - if it can't recognise the level goal, it makes no move and says so (use `--target` or play by hand);
 - a swipe the game ignores (board and move counter unchanged) is repeated once, then it stops;
+- the "ticket" window you get for every 50 prize gloves looks like a dialog to the bot, so it stops
+  there too: close the window, open the next level and start the bot again;
 - gloves are used only when the remaining moves can't finish the level but gloves + moves can
   (decided from 3 moves before the end, `--boost-moves`); with 0 gloves left nothing is tapped.
 
@@ -228,6 +230,11 @@ Full list: `.venv/bin/python -m bot.main --help`.
 - **The bot prints "Ходів немає" ("no moves") or the hints are odd:** it misread the board.
   Note which level it was and send the frames from `debug/run_<time>/` (a frame of every decision
   plus `log.txt`).
+- **The bot stops with "Діалог поверх гри (рівень програно?)":** look at the phone first. It is a
+  lost level, or a window after a win (a prize ticket). Start the bot again only in the second case.
+- **The bot stops with "Поле не змінилося після ходу":** the game ignored its swipe twice, most
+  likely a misread board (very sparse boards were one cause, fixed on Nov 13). Send the frames from
+  `debug/run_<time>/`.
 - **Long pauses with "Поле ще рухається" ("board still moving"):** the bot waits for animations to
   finish. A few seconds is normal.
 
@@ -241,7 +248,8 @@ phone screen ─adb─▶ find the grid ─▶ recognise cells ─▶ read the g
 - `bot/classify.py`: what is in each cell.
 - `bot/goal.py`: the level goal and its counters.
 - `bot/solver.py`: the game simulator (matches, falling, special pieces, jelly, portals, flow) and
-  a search for the best move three moves ahead.
+  a search for the best move three moves ahead (on jelly levels it also values specials
+  that can cover jelly later, and treats a level with more jelly than cells as several boards).
 - `bot/main.py`: the main loop.
 
 Developer details are in `CLAUDE.md`; notes for coding agents are in `AGENTS.md`.
