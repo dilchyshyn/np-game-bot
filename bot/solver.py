@@ -718,14 +718,14 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
         _blast(s, cells, ev, False, chain)
     elif BALL in kinds:
         # user 2026-11-13: ball + rocket spawns many rockets that all fire — every piece of one colour
-        # becomes the other special and goes off (directions of the rockets unknown: alternated)
+        # becomes the other special and goes off; rockets keep the direction of the swapped one (user)
         other = k2 if k1 == BALL else k1
         colour = _most_common_colour(s)
         cells = [(i, j) for i in range(s.R) for j in range(s.C) if s.t[i][j] == colour]
         _blast(s, cells, ev, jelly, chain)
         ev.bonus += 60.0 * len(cells)
-        for k, x in enumerate(cells):
-            kind = (ROCKET_H, ROCKET_V)[k % 2] if other in ROCKETS else other
+        for x in cells:
+            kind = other                               # user: a vertical rocket spawns vertical ones
             if kind == PROP:
                 _prop_fly(s, x, 1, ev, jelly, chain)
             else:
