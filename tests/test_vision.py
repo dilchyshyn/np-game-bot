@@ -278,3 +278,10 @@ def test_jelly_around_white_tiles_and_under_crates():
     reconcile_jelly(s, goal)
     open_ = [(r, c) for r in range(s.R) for c in range(s.C) if s.t[r][c] is not None and not s.jelly[r][c]]
     assert goal.left == {"jelly": 1} and open_ == [(8, 8)]
+
+
+def test_inert_grey_boxes_are_holes():
+    # level 59 (2026-11-13): dark grey boxes with a red lid and a ✥ sign do nothing (user)
+    img, cfg, g, s = load("a_inert_boxes.png")
+    assert all(s.t[r][c] is None for r, c in [(0, 5), (4, 0), (4, 5), (4, 10), (8, 5)])
+    assert s.t[8][1:5] == [BLOCK] * 4 and s.hp[8][1:5] == [1, 2, 2, 1]

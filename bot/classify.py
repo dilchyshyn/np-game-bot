@@ -39,6 +39,8 @@ class Feat:
         self.white = float(((px[:, 1] < 60) & (px[:, 2] > 150)).mean()) if len(px) else 0.0
         self.blank = float(((px[:, 1] < 30) & (px[:, 2] > 220)).mean()) if len(px) else 0.0
         self.dark = float((px[:, 2] < cfg.bg_v_max).mean()) if len(px) else 1.0
+        # unsaturated mid-grey (the dark inert boxes with a ✥ sign, 2026-11-13: 0.37; pieces 0.00-0.01)
+        self.grey = float(((px[:, 1] < 50) & (px[:, 2] > 25) & (px[:, 2] < 110)).mean()) if len(px) else 0.0
 
     def frac(self, bands) -> float:
         return float(sum(self.hist[lo:hi + 1].sum() for lo, hi in bands)) / self.n
@@ -76,6 +78,10 @@ def classify_patch(cen: Feat, ring: Feat, light: bool = False) -> tuple[int | No
         return OUT, 0, False, 0, False
     if cen.frac(JELLY) > 0.6:
         return EMPTY, 0, True, 0, False
+    if light and cen.grey > 0.25 and len(cen.sat) < 0.05 * cen.n:   # taped tiles: grey too, but yellow
+        # dark grey box with a red lid and a ✥ sign (level 59, 2026-11-13): never moves, never breaks,
+        # takes no part in matches (user: "they do nothing") → treated as a hole
+        return OUT, 0, False, 0, False
     if cen.white > 0.7 and ring.white > 0.35:
         # a white tile covers most of the rim: jelly shows only as a thin orange edge around it
         # (level 46: 0.07-0.12 with jelly, 0.00-0.05 without; user: the tile without jelly was visible)
