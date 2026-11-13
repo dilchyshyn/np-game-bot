@@ -129,7 +129,7 @@ Second account recording `samples/20261111_201910/` (levels 1–20, tutorials, l
 Special pieces — as told by the user (2026-11-11; same family as Royal Match), verify on the videos before relying on details:
 
 - activation: swipe with a neighbour **or tap** the piece;
-- rocket (blue cylinder with red cones): clears its row or column — direction = where the sprite points;
+- rocket (blue cylinder with red cones): clears its row or column — direction = where the sprite points; jelly anywhere on its path → the whole path gets jelly, even if the rocket itself is off jelly (user 2026-11-13);
 - propeller (red three-blade): clears only its own cell (no cross around it, user 2026-11-13, `PROP_CROSS`), splits in two, each flies to wherever it helps most (goal cells), not random;
 - bomb (barcode-scanner gun sprite): 3×3;
 - colour ball (rainbow disc with a star): removes one colour (assumed: colour it is swapped with);

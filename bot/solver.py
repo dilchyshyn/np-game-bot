@@ -686,10 +686,12 @@ def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int 
     """One special going off at `cell` (already removed from the board)."""
     r, c = cell
     jelly = s.jelly[r][c]
-    if kind == ROCKET_H:
-        _blast(s, [(r, k) for k in range(s.C)], ev, jelly, chain)
-    elif kind == ROCKET_V:
-        _blast(s, [(k, c) for k in range(s.R)], ev, jelly, chain)
+    if kind in ROCKETS:
+        # user 2026-11-13: a rocket off jelly still covers its whole path when any cell on the path
+        # has jelly
+        path = [(r, k) for k in range(s.C)] if kind == ROCKET_H else [(k, c) for k in range(s.R)]
+        jelly = jelly or any(s.jelly[i][j] for i, j in path)
+        _blast(s, path, ev, jelly, chain)
     elif kind == BOMB:
         _blast(s, _area(cell, 1), ev, jelly, chain)
     elif kind == PROP:
