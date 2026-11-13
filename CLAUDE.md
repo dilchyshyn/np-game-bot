@@ -130,7 +130,7 @@ Special pieces — as told by the user (2026-11-11; same family as Royal Match),
 
 - activation: swipe with a neighbour **or tap** the piece;
 - rocket (blue cylinder with red cones): clears its row or column — direction = where the sprite points;
-- propeller (red three-blade): splits in two, each flies to wherever it helps most (goal cells), not random;
+- propeller (red three-blade): clears only its own cell (no cross around it, user 2026-11-13, `PROP_CROSS`), splits in two, each flies to wherever it helps most (goal cells), not random;
 - bomb (barcode-scanner gun sprite): 3×3;
 - colour ball (rainbow disc with a star): removes one colour (assumed: colour it is swapped with);
 - combos: bomb+bomb = **7×7** around the target cell (seen on `samples/20261112_bot/video/npgame_bot_20261112_013204.mp4` 8.75 s); propeller+propeller = two propellers, each splitting as usual; ball+ball clears the whole board (video `npgame_bot_20261112_020213` 102.5 s) but jelly reached only 13 of 27 uncovered cells (rule unknown; modelled cautiously: jelly only on the most common colour, user's choice). Ball + special (user, 2026-11-13): every piece of one colour becomes that special (rockets keep the swapped rocket's direction) and fires; which pieces the game picks is still unchecked on video (27 ball combos listed in run logs, video clock offset). Ball + propeller: each target cell gets at most one propeller (a 2-hit tile can't take two). Propeller + bomb/rocket: both halves carry the special (user). Other combos assumed as in Royal Match (rocket+rocket = row+column, rocket+bomb = 3 rows + 3 columns, propeller carries a rocket/bomb, ball+X turns a colour into X).

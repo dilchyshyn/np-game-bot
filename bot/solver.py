@@ -68,6 +68,8 @@ BLAST_JELLY = True
 BLAST_KEEPS_CAGED = True
 # a propeller clears its cross, then this many parts fly to the cells that help the goal most (user)
 PROP_TARGETS = 2
+# a propeller going off also hits its 4 neighbours (Royal Match)? No: user 2026-11-13 — only its own cell clears
+PROP_CROSS = False
 
 # евристичні оцінки спецфігурок (в одиницях «100 = одна одиниця цілі»)
 V_ACTIVATE = 180.0
@@ -691,7 +693,7 @@ def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int 
     elif kind == BOMB:
         _blast(s, _area(cell, 1), ev, jelly, chain)
     elif kind == PROP:
-        _blast(s, [cell] + _cross(cell), ev, jelly, chain)
+        _blast(s, [cell] + (_cross(cell) if PROP_CROSS else []), ev, jelly, chain)
         _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain)
     elif kind == BALL:
         colour = _most_common_colour(s) if colour is None else colour
@@ -734,12 +736,12 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
             else:
                 _fire(s, x, kind, ev, chain)
     elif k1 == PROP and k2 == PROP:
-        _blast(s, [cell] + _cross(cell), ev, jelly, chain)
+        _blast(s, [cell] + (_cross(cell) if PROP_CROSS else []), ev, jelly, chain)
         _prop_fly(s, cell, 2 * PROP_TARGETS, ev, jelly, chain)
     elif PROP in kinds:                                # the propeller carries the other special
         # user 2026-11-13: bomb + propeller gives "2 bombs and a propeller" — the propeller splits
         # as usual and each part carries the special (was: one carried special)
-        _blast(s, [cell] + _cross(cell), ev, jelly, chain)
+        _blast(s, [cell] + (_cross(cell) if PROP_CROSS else []), ev, jelly, chain)
         _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain, carry=k1 if k2 == PROP else k2)
     elif k1 == BOMB and k2 == BOMB:                    # 7x7 (bot recording 2026-11-12, user)
         _blast(s, _area(cell, 3), ev, jelly, chain)
