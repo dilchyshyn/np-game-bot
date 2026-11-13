@@ -707,9 +707,10 @@ def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int 
         _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain)
     elif kind == BALL:
         colour = _most_common_colour(s) if colour is None else colour
-        # a ball does not spread jelly over the colour it clears: level 65 (2026-11-13) a ball tapped
-        # on the only jelly cell cleared a colour and the badge stayed 73 (simulated: +20)
-        _blast(s, [(i, j) for i in range(s.R) for j in range(s.C) if s.t[i][j] == colour], ev, False, chain)
+        # a ball on jelly spreads it over the colour it clears: level 87 (2026-11-13) a ball tap on
+        # the only jelly cell gave +13 (91 -> 78). Level 65 earlier looked the other way (badge stayed
+        # 73) — possibly the ball was not on jelly there
+        _blast(s, [(i, j) for i in range(s.R) for j in range(s.C) if s.t[i][j] == colour], ev, jelly or BALL_JELLY, chain)
     else:
         ev.activated += 1                              # type not recognised: constant worth
 
@@ -728,7 +729,7 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
         # Cautious (user): jelly spreads to the most common colour only, the rest without it
         colour = _most_common_colour(s)
         cells = [(i, j) for i in range(s.R) for j in range(s.C)]
-        _blast(s, [x for x in cells if s.t[x[0]][x[1]] == colour], ev, jelly, chain)
+        _blast(s, [x for x in cells if s.t[x[0]][x[1]] == colour], ev, jelly or BALL_JELLY, chain)
         _blast(s, cells, ev, False, chain)
     elif BALL in kinds:
         # user 2026-11-13: ball + rocket spawns many rockets that all fire — every piece of one colour
@@ -736,7 +737,7 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
         other = k2 if k1 == BALL else k1
         colour = _most_common_colour(s)
         cells = [(i, j) for i in range(s.R) for j in range(s.C) if s.t[i][j] == colour]
-        _blast(s, cells, ev, jelly, chain)
+        _blast(s, cells, ev, jelly or BALL_JELLY, chain)
         ev.bonus += 60.0 * len(cells)
         taken = set()          # user: one propeller per target cell (a 2-hit tile gets only one)
         for x in cells:
@@ -937,7 +938,7 @@ def ranked_moves(s: State, goal: Goal | None = None, depth: int = 2, beam: int =
         base = jelly_potential(s, goal)
         for m in moves:
             if not m.wins and moves_left != 1:
-                m.value = m.score = m.value + V_POTENTIAL * (jelly_potential(m.after, goal.after(m.events)) - base)
+                m.value = m.score = m.value + potential_weight(s) * (jelly_potential(m.after, goal.after(m.events)) - base)
     moves.sort(key=lambda m: m.value, reverse=True)
     # a move that finishes the level right now is the best move: no deeper search (user, 2026-11-12:
     # "think less at the end"; the search below never looks past a winning move anyway)
@@ -957,31 +958,53 @@ def ranked_moves(s: State, goal: Goal | None = None, depth: int = 2, beam: int =
 # per cell — propeller (flies anywhere), rocket whose line holds them, bomb next to them, ball
 JELLY_ENDGAME_CELLS = 8
 V_POTENTIAL = 60.0
+# a ball spreads jelly over the colour it clears in any case, on jelly or not (user 2026-11-13;
+# level 87: a ball tap gave +13). Level 65 looked the other way once — recheck if it misleads
+BALL_JELLY = True
+V_POTENTIAL_EARLY = 30.0
 
 
 def jelly_potential(s: State, g: Goal) -> float:
-    """Most uncovered goal cells one special now on the board could cover (jelly goal only)."""
+    """Uncovered goal cells the specials now on the board could cover later (jelly goal only),
+    summed over the specials and capped at the uncovered count. Lets the search build specials
+    that will pay off after its horizon (user 2026-11-13: "let it see how to build specials and
+    cover jelly"). Rocket: its line, if the line has jelly or it stands on jelly; bomb: its 3x3,
+    same condition; propeller on jelly: 2 cells; ball on jelly: the uncovered cells of its best
+    colour (it spreads jelly over the colour it clears, level 87: a ball tap gave +13)."""
     if not g.jelly:
         return 0.0
     open_ = {(r, c) for r in range(s.R) for c in range(s.C)
              if s.t[r][c] is not None and s.t[r][c] != BLOCK and not s.jelly[r][c] and (r, c) not in s.nojelly}
-    if not open_ or len(open_) > JELLY_ENDGAME_CELLS:
+    if not open_:
         return 0.0
-    best = 0
+    by_colour: dict[int, int] = {}
+    for r, c in open_:
+        if _is_color(s.t[r][c]):
+            by_colour[s.t[r][c]] = by_colour.get(s.t[r][c], 0) + 1
+    total = 0
     for r in range(s.R):
         for c in range(s.C):
             v = s.t[r][c]
             if v is None or not is_special(v) or s.ov[r][c] & CAGE:
                 continue
-            if v == PROP or v == BALL:
+            if v == PROP:
                 n = min(len(open_), PROP_TARGETS) if s.jelly[r][c] else 0
+            elif v == BALL:
+                n = max(by_colour.values(), default=0) if (s.jelly[r][c] or BALL_JELLY) else 0
             else:
                 area = ([(r, k) for k in range(s.C)] if v == ROCKET_H else
                         [(k, c) for k in range(s.R)] if v == ROCKET_V else
                         _area((r, c), 1) if v == BOMB else [])
                 n = len(open_.intersection(area)) if (s.jelly[r][c] or _jelly_in(s, area)) else 0
-            best = max(best, n)
-    return float(min(best, len(open_)))
+            total += n
+    return float(min(total, len(open_)))
+
+
+def potential_weight(s: State) -> float:
+    """Worth of one coverable cell: more in the endgame, when nothing else reaches the last cells."""
+    open_n = sum(1 for r in range(s.R) for c in range(s.C)
+                 if s.t[r][c] is not None and s.t[r][c] != BLOCK and not s.jelly[r][c] and (r, c) not in s.nojelly)
+    return V_POTENTIAL if open_n <= JELLY_ENDGAME_CELLS else V_POTENTIAL_EARLY
 
 
 def _colours_on(s: State) -> list[int]:
