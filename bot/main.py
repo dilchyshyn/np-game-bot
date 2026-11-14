@@ -344,6 +344,10 @@ def main() -> None:
                                                                             draw(f, g, st, m)))
         if move is None:
             say("Ходів немає — чекаю…")
+            if ring and flow is None:
+                # no moves while the flow is unknown: the game shows the wave from time to time,
+                # so look for it again (2026-11-14: a flow level started before the bot, no wave seen)
+                flow_checks = 0
             time.sleep(2)
             continue
         ev = move.events
