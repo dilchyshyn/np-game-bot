@@ -21,7 +21,7 @@ from .solver import COLORS, Goal
 # counter badge on a goal icon (periwinkle circle): HSV low/high, measured on Android frames
 BADGE = ((112, 95, 190), (117, 160, 255))
 # "done" badge: flat green circle with a white tick, badge-sized (a green piece icon is larger and shaded)
-CHECK = ((68, 95, 165), (73, 135, 195))
+CHECK = ((68, 95, 165), (77, 200, 195))   # Redmi Note 8: tick hue 75, S 186-196
 # the NP-logo item icon is several small red arrows on a white card, each smaller than a piece icon
 LOGO_PARTS = 3
 
