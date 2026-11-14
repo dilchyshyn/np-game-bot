@@ -38,7 +38,19 @@ def screenshot(cfg: Config) -> np.ndarray:
         img = decode_raw(zlib.decompress(raw, 31))
     except (zlib.error, ValueError) as e:
         raise DeviceError(f"не вдалося декодувати знімок екрана (пристрій заблоковано?): {e}") from e
-    return img
+    return fix_hues(img, cfg.hue_map)
+
+
+def fix_hues(img: np.ndarray, hue_map) -> np.ndarray:
+    """Remap hues (`Config.hue_map`) so a phone that renders colours a bit differently looks like
+    the reference phone the thresholds were tuned on."""
+    if not hue_map:
+        return img
+    pts = sorted((float(a), float(b)) for a, b in hue_map)
+    lut = np.interp(np.arange(180), [0] + [a for a, _ in pts] + [179], [0] + [b for _, b in pts] + [179])
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    hsv[..., 0] = np.clip(np.rint(lut), 0, 179).astype(np.uint8)[hsv[..., 0]]
+    return cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
 
 
 def decode_raw(data: bytes) -> np.ndarray:

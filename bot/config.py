@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -20,6 +21,10 @@ class Config:
     # "input": `input motionevent` (one Java start per event, gesture ~0.6 s, proven live);
     # "sendevent": events written straight to the touchscreen node (~0.15-0.2 s; not tried live yet)
     swipe_mode: str = "input"
+    # per-phone hue correction, piecewise linear [[phone_hue, reference_hue], ...] (OpenCV H 0..179),
+    # applied to every screenshot. Redmi Note 8 (2026-11-14): blue pieces 103-107 vs 108-119 on the
+    # reference phone -> [[95, 95], [104, 110], [125, 125]]. Empty = no change.
+    hue_map: tuple = ()
     stable_diff: float = 1.5      # % змінених пікселів у зоні поля, нижче якого кадри «однакові»
     stable_diff_noisy: float = 2.5  # below this: still if the recognised state repeats on 3 frames
     # jelly-covered boards with portals (session 5 hang): a glare sweeps the jelly and portals glow,
@@ -48,8 +53,18 @@ class Config:
 
 
 def load_config(path: str | Path | None = None) -> Config:
+    """config.toml, then config_<ANDROID_SERIAL>.toml (per-phone settings such as hue_map)."""
     cfg = Config()
-    p = Path(path) if path else ROOT / "config.toml"
+    paths = [Path(path)] if path else [ROOT / "config.toml"]
+    serial = os.environ.get("ANDROID_SERIAL", "")
+    if not path and serial:
+        paths.append(ROOT / f"config_{serial}.toml")
+    for p in paths:
+        _load(cfg, p)
+    return cfg
+
+
+def _load(cfg: Config, p: Path) -> None:
     if p.exists():
         data = tomllib.loads(p.read_text(encoding="utf-8"))
         known = {f.name for f in fields(Config)}
@@ -57,4 +72,3 @@ def load_config(path: str | Path | None = None) -> Config:
             if k not in known:
                 raise KeyError(f"Невідомий параметр у {p.name}: {k}")
             setattr(cfg, k, tuple(v) if isinstance(v, list) else v)
-    return cfg
