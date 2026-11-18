@@ -147,6 +147,18 @@ class Goal:
         names = self.names()
         return bool(names) and all(n in self.left for n in names)
 
+    def key(self):
+        """Immutable hashable representation of active goals and counts."""
+        return (
+            tuple(sorted(self.colors)),
+            self.ice,
+            self.jelly,
+            self.blocks,
+            self.drop,
+            tuple(sorted(self.left.items())),
+            tuple(sorted(self.done)),
+        )
+
     def after(self, ev: "Events") -> "Goal":
         """The goal as it stands once `ev` happened: counts reduced, finished goals dropped."""
         g = Goal(set(self.colors), self.ice, self.jelly, self.blocks, self.drop, dict(self.left), set(self.done))
@@ -181,6 +193,9 @@ class Events:
     sink: int = 0                 # rows the items moved down
     cones: int = 0                # cones removed (also counted in hits)
     broken: int = 0               # blockers destroyed (the `blocks` goal counts these, not hits)
+    max_cluster: int = 0          # largest matched colour cluster cleared in the move or cascades
+    direct_cluster: int = 0       # largest matched colour cluster on the initial swap wave
+    combo_kind: str = ""          # canonical boost-to-boost combo kind (e.g. "BALL+BOMB", "ROCKET+ROCKET")
 
     def units(self) -> dict:
         """What this move collects, by goal name (uncapped)."""
@@ -188,8 +203,11 @@ class Events:
         d.update(ice=self.ice, jelly=self.jelly, blocks=self.broken, drop=self.drop)
         return d
 
-    def value(self, g: Goal, final: bool = False) -> float:
+    def value(self, g: Goal, final: bool = False, weights=None) -> float:
         """`final` — the last move of the level: specials created now can never be used."""
+        if weights is not None:
+            from .score import evaluate_events
+            return evaluate_events(self, g, final=final, weights=weights)
         any_goal = g.known()
         v = float(self.cleared)
         left = g.left
@@ -244,39 +262,54 @@ def find_groups(s: State) -> list[tuple[set[Cell], str]]:
     in_v: set[Cell] = set()
     cut = WALL_BREAKS_MATCH and bool(s.walls)
     for r in range(R):                                   # горизонтальні ряди
+        t_r = t[r]
         c = 0
         while c < C:
-            v, e = t[r][c], c + 1
-            if _is_color(v):
-                while e < C and t[r][e] == v and not (cut and s.wall((r, e - 1), (r, e))):
+            v, e = t_r[c], c + 1
+            if v is not None and 0 <= v <= 4:
+                while e < C and t_r[e] == v and not (cut and s.wall((r, e - 1), (r, e))):
                     e += 1
                 if e - c >= 3:
+                    ln = e - c
                     for k in range(c, e):
-                        matched.add((r, k)); in_h.add((r, k))
-                        line_len[(r, k)] = max(line_len.get((r, k), 0), e - c)
+                        rc = (r, k)
+                        matched.add(rc)
+                        in_h.add(rc)
+                        if ln > line_len.get(rc, 0):
+                            line_len[rc] = ln
             c = e
     for c in range(C):                                   # вертикальні ряди
         r = 0
         while r < R:
             v, e = t[r][c], r + 1
-            if _is_color(v):
+            if v is not None and 0 <= v <= 4:
                 while e < R and t[e][c] == v and not (cut and s.wall((e - 1, c), (e, c))):
                     e += 1
                 if e - r >= 3:
+                    ln = e - r
                     for k in range(r, e):
-                        matched.add((k, c)); in_v.add((k, c))
-                        line_len[(k, c)] = max(line_len.get((k, c), 0), e - r)
+                        rc = (k, c)
+                        matched.add(rc)
+                        in_v.add(rc)
+                        if ln > line_len.get(rc, 0):
+                            line_len[rc] = ln
             r = e
     squares: set[Cell] = set()
-    for r in range(R - 1 if SQUARES else 0):             # 2x2 squares
-        for c in range(C - 1):
-            v = t[r][c]
-            if _is_color(v) and t[r][c + 1] == v and t[r + 1][c] == v and t[r + 1][c + 1] == v and not (
-                    cut and (s.wall((r, c), (r, c + 1)) or s.wall((r, c), (r + 1, c))
-                             or s.wall((r + 1, c), (r + 1, c + 1)) or s.wall((r, c + 1), (r + 1, c + 1)))):
-                squares.update(((r, c), (r, c + 1), (r + 1, c), (r + 1, c + 1)))
-    matched |= squares
+    if SQUARES and R > 1 and C > 1:
+        for r in range(R - 1):                           # 2x2 squares
+            t_r = t[r]
+            t_r1 = t[r + 1]
+            for c in range(C - 1):
+                v = t_r[c]
+                if v is not None and 0 <= v <= 4 and t_r[c + 1] == v and t_r1[c] == v and t_r1[c + 1] == v and not (
+                        cut and (s.wall((r, c), (r, c + 1)) or s.wall((r, c), (r + 1, c))
+                                 or s.wall((r + 1, c), (r + 1, c + 1)) or s.wall((r, c + 1), (r + 1, c + 1)))):
+                    squares.update(((r, c), (r, c + 1), (r + 1, c), (r + 1, c + 1)))
+        if squares:
+            matched |= squares
 
+    if not matched:
+        return []
     groups, left = [], set(matched)
     while left:                                          # зв'язні групи одного кольору
         start = left.pop()
@@ -299,6 +332,50 @@ def find_groups(s: State) -> list[tuple[set[Cell], str]]:
             shape = "line3"
         groups.append((grp, shape))
     return groups
+
+
+def _has_local_match_at(s: State, r: int, c: int) -> bool:
+    """Fast O(1) check whether coloured piece at (r, c) participates in a line of >=3 or a 2x2 square."""
+    t = s.t
+    v = t[r][c]
+    if v is None or not (0 <= v <= 4):
+        return False
+    R, C = s.R, s.C
+    cut = WALL_BREAKS_MATCH and bool(s.walls)
+    t_r = t[r]
+    # Horizontal check
+    c0 = c
+    while c0 > 0 and t_r[c0 - 1] == v and not (cut and s.wall((r, c0 - 1), (r, c0))):
+        c0 -= 1
+    c1 = c + 1
+    while c1 < C and t_r[c1] == v and not (cut and s.wall((r, c1 - 1), (r, c1))):
+        c1 += 1
+    if c1 - c0 >= 3:
+        return True
+    # Vertical check
+    r0 = r
+    while r0 > 0 and t[r0 - 1][c] == v and not (cut and s.wall((r0 - 1, c), (r0, c))):
+        r0 -= 1
+    r1 = r + 1
+    while r1 < R and t[r1][c] == v and not (cut and s.wall((r1 - 1, c), (r1, c))):
+        r1 += 1
+    if r1 - r0 >= 3:
+        return True
+    # 2x2 square check
+    if SQUARES:
+        for dr in (-1, 0):
+            rr = r + dr
+            if 0 <= rr < R - 1:
+                row0, row1 = t[rr], t[rr + 1]
+                for dc in (-1, 0):
+                    cc = c + dc
+                    if 0 <= cc < C - 1:
+                        if row0[cc] == v and row0[cc + 1] == v and row1[cc] == v and row1[cc + 1] == v:
+                            if not (cut and (s.wall((rr, cc), (rr, cc + 1)) or s.wall((rr, cc), (rr + 1, cc))
+                                             or s.wall((rr + 1, cc), (rr + 1, cc + 1))
+                                             or s.wall((rr, cc + 1), (rr + 1, cc + 1)))):
+                                return True
+    return False
 
 
 def _falls(s: State, r: int, c: int) -> bool:
@@ -349,13 +426,14 @@ def _flow_maps(s: State):
 _FLOW_CACHE: dict = {}
 
 
-def _gravity_flow(s: State) -> None:
+def _gravity_flow(s: State, refill=None) -> None:
     """Gravity along a flow field (levels where pieces run sideways, e.g. a snake from the top left
     to an exit at the bottom left; the game shows the direction as a wave of growing cells). An empty
     cell takes the piece of a predecessor (the one in line first); a cell with no predecessor on the
     board is a source and gets a new piece. Cells are visited downstream first, repeated until still."""
     succ, preds, order, _ = _flow_maps(s)
     t = s.t
+    ref = refill if refill is not None else _REFILL
     moved = True
     passes = 0
     while moved and passes < 4 * s.R * s.C:          # cap: see gravity()
@@ -366,7 +444,7 @@ def _gravity_flow(s: State) -> None:
                 continue
             ps = preds.get(e)
             if not ps:
-                t[e[0]][e[1]] = UNKNOWN if _REFILL is None else _REFILL()
+                t[e[0]][e[1]] = UNKNOWN if ref is None else ref()
                 moved = True
                 continue
             for p in ps:
@@ -387,14 +465,17 @@ def _item_depth(s: State) -> int:
     return sum(_progress(s, r, c) for r, c in _items(s))
 
 
+_PORTAL_CACHE: dict = {}
+
+
 def _portal_feeds(s: State) -> dict[Cell, Cell]:
     """Entry cell -> exit cell, without loops. A closed ring of portals (an exit whose column leads
     back to the entry through other portals, e.g. after a misread pairing) has no refill: a piece
     would circle in it forever and gravity() spun to its cap on every call (likely cause of the live
     hang on 2026-11-12). Such an entry is refilled from above like an ordinary column top."""
+    if not s.portals:
+        return {}
     feeds = {e: x for x, e in s.portals.items()}
-    if not feeds:
-        return feeds
 
     def top(r: int, c: int) -> Cell:                      # top cell of the segment holding (r, c)
         while r > 0 and s.t[r - 1][c] is not None:
@@ -411,14 +492,15 @@ def _portal_feeds(s: State) -> dict[Cell, Cell]:
     return feeds
 
 
-def gravity(s: State) -> None:
+def gravity(s: State, refill=None) -> None:
     """Pieces fall straight down. The top cell of a segment is refilled with UNKNOWN, unless it is
     a portal entry: then it takes the piece from the portal exit (bottom of another column), which
     in turn is refilled from above. Repeats until nothing moves (portals link columns)."""
     if s.flow:
-        _gravity_flow(s)
+        _gravity_flow(s, refill=refill)
         return
     t = s.t
+    ref = refill if refill is not None else _REFILL
     stop = WALL_BLOCKS_FALL and bool(s.walls)
     feeds = _portal_feeds(s)                              # entry cell -> exit cell
     moved = True
@@ -444,7 +526,7 @@ def gravity(s: State) -> None:
                     continue                               # under a blocker the cell stays empty
                 src = feeds.get((r2 + 1, c))               # top of the segment
                 if src is None:                            # a new piece drops in from above
-                    t[r][c] = UNKNOWN if _REFILL is None else _REFILL()
+                    t[r][c] = UNKNOWN if ref is None else ref()
                     moved = True
                 elif _falls(s, *src):
                     t[r][c], t[src[0]][src[1]] = t[src[0]][src[1]], EMPTY
@@ -663,26 +745,26 @@ _PROP_VARIANT = 0
 
 
 def _prop_fly(s: State, origin: Cell, n: int, ev: Events, jelly: bool, chain: list,
-              carry: int | None = None, taken: set | None = None) -> None:
+              carry: int | None = None, taken: set | None = None, goal: Goal | None = None,
+              prop_variant: int | None = None) -> None:
     """`n` propeller parts each fly to the most useful cell left and hit it (or set off `carry`
     there — a rocket/bomb taken along in a combo)."""
-    g = _GOAL or Goal()
+    g = goal or _GOAL or Goal()
+    var = _PROP_VARIANT if prop_variant is None else prop_variant
     for _ in range(n):
         cand = [(_target_worth(s, r, c, jelly, g), (r, c)) for r in range(s.R) for c in range(s.C)
                 if (r, c) != origin and (taken is None or (r, c) not in taken)]
         top = max((w for w, _ in cand), default=0.0)
         if top <= 0:
             return
-        ties = sorted(cell for w, cell in cand if w == top)
-        # which of several equally useful cells the game picks is unknown: the default takes the
-        # last one; `wins` claims are re-checked with the first and the middle one (_PROP_VARIANT)
-        best = (top, ties[(-1, 0, len(ties) // 2)[_PROP_VARIANT]])
+        ties = [x for x in cand if x[0] == top]
+        best = ties[0 if var == 1 else len(ties) // 2 if var == 2 else -1]
         if taken is not None:
             taken.add(best[1])
         if carry is None:
             _blast(s, [best[1]], ev, jelly, chain)
         else:
-            _fire(s, best[1], carry, ev, chain)
+            _fire(s, best[1], carry, ev, chain, goal=g, prop_variant=var)
 
 
 def _jelly_in(s: State, cells) -> bool:
@@ -690,7 +772,25 @@ def _jelly_in(s: State, cells) -> bool:
     return any(0 <= i < s.R and 0 <= j < s.C and s.jelly[i][j] for i, j in cells)
 
 
-def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int | None = None) -> None:
+_SPEC_SHORT = {ROCKET_H: "ROCKET", ROCKET_V: "ROCKET", PROP: "PROP", BOMB: "BOMB", BALL: "BALL", SPECIAL: "SPECIAL"}
+_SPEC_ORDER = {"BALL": 0, "BOMB": 1, "PROP": 2, "ROCKET": 3, "SPECIAL": 4}
+
+
+def _combo_label(k1: int, k2: int) -> str:
+    n1 = _SPEC_SHORT.get(k1, "SPECIAL")
+    n2 = _SPEC_SHORT.get(k2, "SPECIAL")
+    pair = sorted((n1, n2), key=lambda x: _SPEC_ORDER.get(x, 9))
+    if pair == ["BOMB", "ROCKET"]:
+        return "ROCKET+BOMB"
+    if pair == ["BOMB", "PROP"]:
+        return "PROP+BOMB"
+    if pair == ["PROP", "ROCKET"]:
+        return "PROP+ROCKET"
+    return f"{pair[0]}+{pair[1]}"
+
+
+def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int | None = None,
+          goal: Goal | None = None, prop_variant: int | None = None) -> None:
     """One special going off at `cell` (already removed from the board)."""
     r, c = cell
     jelly = s.jelly[r][c]
@@ -704,7 +804,7 @@ def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int 
         _blast(s, area, ev, jelly or _jelly_in(s, area), chain)
     elif kind == PROP:
         _blast(s, [cell] + (_cross(cell) if PROP_CROSS else []), ev, jelly, chain)
-        _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain)
+        _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain, goal=goal, prop_variant=prop_variant)
     elif kind == BALL:
         colour = _most_common_colour(s) if colour is None else colour
         # a ball on jelly spreads it over the colour it clears: level 87 (2026-11-13) a ball tap on
@@ -715,12 +815,14 @@ def _fire(s: State, cell: Cell, kind: int, ev: Events, chain: list, colour: int 
         ev.activated += 1                              # type not recognised: constant worth
 
 
-def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> None:
+def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list,
+           goal: Goal | None = None, prop_variant: int | None = None) -> None:
     """Two specials swapped onto each other at `cell` (user + Royal Match rules; propeller and
     ball combos are approximated: their carried effect lands on cells the game picks)."""
     r, c = cell
     jelly = s.jelly[r][c]
     kinds = {k1, k2}
+    ev.combo_kind = _combo_label(k1, k2)
     if SPECIAL in kinds:
         ev.activated += 2
     elif k1 == BALL and k2 == BALL:
@@ -743,17 +845,18 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
         for x in cells:
             kind = other                               # user: a vertical rocket spawns vertical ones
             if kind == PROP:
-                _prop_fly(s, x, 1, ev, jelly, chain, taken=taken)
+                _prop_fly(s, x, 1, ev, jelly, chain, taken=taken, goal=goal, prop_variant=prop_variant)
             else:
-                _fire(s, x, kind, ev, chain)
+                _fire(s, x, kind, ev, chain, goal=goal, prop_variant=prop_variant)
     elif k1 == PROP and k2 == PROP:
         _blast(s, [cell] + (_cross(cell) if PROP_CROSS else []), ev, jelly, chain)
-        _prop_fly(s, cell, 2 * PROP_TARGETS, ev, jelly, chain)
+        _prop_fly(s, cell, 2 * PROP_TARGETS, ev, jelly, chain, goal=goal, prop_variant=prop_variant)
     elif PROP in kinds:                                # the propeller carries the other special
         # user 2026-11-13: bomb + propeller gives "2 bombs and a propeller" — the propeller splits
         # as usual and each part carries the special (was: one carried special)
         _blast(s, [cell] + (_cross(cell) if PROP_CROSS else []), ev, jelly, chain)
-        _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain, carry=k1 if k2 == PROP else k2)
+        _prop_fly(s, cell, PROP_TARGETS, ev, jelly, chain, carry=k1 if k2 == PROP else k2, goal=goal,
+                  prop_variant=prop_variant)
     elif k1 == BOMB and k2 == BOMB:                    # 7x7 (bot recording 2026-11-12, user)
         area = _area(cell, 3)
         _blast(s, area, ev, jelly or _jelly_in(s, area), chain)
@@ -765,24 +868,30 @@ def _combo(s: State, cell: Cell, k1: int, k2: int, ev: Events, chain: list) -> N
         _blast(s, area, ev, jelly or _jelly_in(s, area), chain)
 
 
-def _run_chain(s: State, ev: Events, chain: list) -> None:
+def _run_chain(s: State, ev: Events, chain: list, goal: Goal | None = None,
+               prop_variant: int | None = None) -> None:
     while chain:
         cell, kind = chain.pop()
-        _fire(s, cell, kind, ev, chain)
+        _fire(s, cell, kind, ev, chain, goal=goal, prop_variant=prop_variant)
 
 
-def resolve(s: State, ev: Events, origin: tuple[Cell, Cell] | None = None) -> None:
+def resolve(s: State, ev: Events, origin: tuple[Cell, Cell] | None = None, refill=None) -> None:
     """Знімає всі збіги, застосовує падіння та каскади, накопичує події в ev."""
     first = True
     for _ in range(60):                     # cap on cascade rounds (see gravity(): one hang, cause unknown)
         groups = find_groups(s)
         if not groups:
-            gravity(s)
+            gravity(s, refill=refill)
             if not find_groups(s):
                 return
             continue
         spawn: list[tuple[Cell, int]] = []
         for grp, shape in groups:
+            glen = len(grp)
+            if glen > ev.max_cluster:
+                ev.max_cluster = glen
+            if first and glen > ev.direct_cluster:
+                ev.direct_cluster = glen
             if any(s.jelly[r][c] for r, c in grp):
                 for r, c in grp:
                     if not s.jelly[r][c] and (r, c) not in s.nojelly:
@@ -806,21 +915,29 @@ def resolve(s: State, ev: Events, origin: tuple[Cell, Cell] | None = None) -> No
         for (r, c), kind in spawn:
             s.t[r][c] = kind
         first = False
-        gravity(s)
+        gravity(s, refill=refill)
 
 
 def _items(s: State) -> list[Cell]:
-    return [(r, c) for r in range(s.R) for c in range(s.C) if s.t[r][c] == ITEM]
+    t = s.t
+    return [(r, c) for r in range(s.R) if ITEM in t[r] for c in range(s.C) if t[r][c] == ITEM]
 
 
-def _collect_items(s: State, ev: Events, depth_before: int) -> None:
+def _has_items(s: State) -> bool:
+    return any(ITEM in row for row in s.t)
+
+
+def _collect_items(s: State, ev: Events, depth_before: int, refill=None) -> None:
     """Removes items that reached the lowest cell of their column; records drop progress."""
     while True:
+        items = _items(s)
+        if not items:
+            break
         if s.flow:
             succ = _flow_maps(s)[0]
-            done = [x for x in _items(s) if x in succ and succ[x] is None]
+            done = [x for x in items if x in succ and succ[x] is None]
         else:
-            done = [(r, c) for r, c in _items(s) if (r, c) not in s.portals
+            done = [(r, c) for r, c in items if (r, c) not in s.portals
                     and not any(s.t[r2][c] is not None for r2 in range(r + 1, s.R))]
         if not done:
             break
@@ -828,11 +945,12 @@ def _collect_items(s: State, ev: Events, depth_before: int) -> None:
             s.t[r][c] = EMPTY
             ev.drop += 1
             depth_before -= _progress(s, r, c)
-        resolve(s, ev)
+        resolve(s, ev, refill=refill)
     ev.sink = max(0, _item_depth(s) - depth_before)
 
 
-def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
+def simulate(s: State, a: Cell, b: Cell, goal: Goal | None = None,
+             refill=None, prop_variant: int | None = None) -> tuple[State, Events] | None:
     """Result of swiping a<->b, or of tapping a special when a == b; None if the move is impossible."""
     if not (s.movable(*a) and s.movable(*b)):
         return None
@@ -848,30 +966,42 @@ def simulate(s: State, a: Cell, b: Cell) -> tuple[State, Events] | None:
         # user (2026-11-12): a special can't be swapped with the NP item; nor with a cone: live, a
         # ball↔cone swap was ignored twice (no animation, move counter kept) and the bot stopped
         return None
+
+    sa, sb = is_special(va), is_special(vb)
+    if not sa and not sb:
+        # Fast O(1) local match check before allocating State.copy() or scanning the whole board
+        s.t[a[0]][a[1]], s.t[b[0]][b[1]] = vb, va
+        matched = _has_local_match_at(s, a[0], a[1]) or _has_local_match_at(s, b[0], b[1])
+        s.t[a[0]][a[1]], s.t[b[0]][b[1]] = va, vb
+        if not matched:
+            return None
+
     n, ev = s.copy(), Events()
-    depth = _item_depth(s)
+    has_it = _has_items(s)
+    depth = _item_depth(s) if has_it else 0
     n.t[a[0]][a[1]], n.t[b[0]][b[1]] = vb, va
     chain: list = []
     if a == b:
         n.t[a[0]][a[1]] = EMPTY
-        _fire(n, a, va, ev, chain)
-    elif is_special(va) and is_special(vb):
+        _fire(n, a, va, ev, chain, goal=goal, prop_variant=prop_variant)
+    elif sa and sb:
         n.t[a[0]][a[1]] = n.t[b[0]][b[1]] = EMPTY
-        _combo(n, b, va, vb, ev, chain)
-    elif is_special(va) or is_special(vb):
+        _combo(n, b, va, vb, ev, chain, goal=goal, prop_variant=prop_variant)
+    elif sa or sb:
         # the special moves to the other cell and goes off there; a ball takes the colour it met
-        at, kind, other = (b, va, vb) if is_special(va) else (a, vb, va)
+        at, kind, other = (b, va, vb) if sa else (a, vb, va)
         n.t[at[0]][at[1]] = EMPTY
-        _fire(n, at, kind, ev, chain, other if _is_color(other) else None)
-    elif not any(a in grp or b in grp for grp, _ in find_groups(n)):
-        return None
-    _run_chain(n, ev, chain)
-    resolve(n, ev, (a, b))
-    _collect_items(n, ev, depth)
+        _fire(n, at, kind, ev, chain, other if _is_color(other) else None, goal=goal,
+              prop_variant=prop_variant)
+    _run_chain(n, ev, chain, goal=goal, prop_variant=prop_variant)
+    resolve(n, ev, (a, b), refill=refill)
+    if has_it:
+        _collect_items(n, ev, depth, refill=refill)
     return n, ev
 
 
-def find_moves(s: State, goal: Goal | None = None, final: bool = False) -> list[Move]:
+def find_moves(s: State, goal: Goal | None = None, final: bool = False,
+               weights=None) -> list[Move]:
     global _GOAL
     goal = goal or Goal()
     _GOAL = goal
@@ -881,10 +1011,10 @@ def find_moves(s: State, goal: Goal | None = None, final: bool = False) -> list[
             if not s.movable(r, c):
                 continue
             for b in ((r, c + 1), (r + 1, c), (r, c)):   # right/down only (no duplicates) + tap
-                res = simulate(s, (r, c), b)
+                res = simulate(s, (r, c), b, goal=goal)
                 if res:
                     m = Move((r, c), b, res[1], after=res[0])
-                    m.value = m.score = res[1].value(goal, final)
+                    m.value = m.score = res[1].value(goal, final, weights=weights)
                     moves.append(m)
     return moves
 
@@ -894,15 +1024,10 @@ def _wins_whatever_targets(s: State, m: "Move", goal: Goal) -> bool:
     cells the propeller parts fly to (all logs up to 2026-11-12: about 15 "this move wins" claims
     were wrong, nearly all with specials; run_20261112_180943 moves 18-19: the real parts covered
     other cells than the simulated ones and the simulated cascade never happened)."""
-    global _PROP_VARIANT
-    try:
-        for v in (1, 2):
-            _PROP_VARIANT = v
-            res = simulate(s, m.a, m.b)
-            if res is None or goal.after(res[1]).known():
-                return False
-    finally:
-        _PROP_VARIANT = 0
+    for v in (1, 2):
+        res = simulate(s, m.a, m.b, goal=goal, prop_variant=v)
+        if res is None or goal.after(res[1]).known():
+            return False
     return True
 
 
@@ -910,47 +1035,27 @@ V_WIN = 1000.0     # a move that completes every goal (all counts known) beats a
 
 
 def best_move(s: State, goal: Goal | None = None, depth: int = 2, beam: int = 8,
-              exclude: set[tuple[Cell, Cell]] = frozenset(), moves_left: int | None = None) -> Move | None:
-    moves = ranked_moves(s, goal, depth, beam, exclude, moves_left)
+              exclude: set[tuple[Cell, Cell]] = frozenset(), moves_left: int | None = None,
+              weights=None, use_tt: bool = True, parallel_workers: int = 1) -> Move | None:
+    moves = ranked_moves(s, goal, depth, beam, exclude, moves_left, weights=weights,
+                         use_tt=use_tt, parallel_workers=parallel_workers)
     return max(moves, key=lambda m: m.score) if moves else None
 
 
 def ranked_moves(s: State, goal: Goal | None = None, depth: int = 2, beam: int = 8,
-                 exclude: set[tuple[Cell, Cell]] = frozenset(), moves_left: int | None = None) -> list[Move]:
+                 exclude: set[tuple[Cell, Cell]] = frozenset(), moves_left: int | None = None,
+                 weights=None, use_tt: bool = True, parallel_workers: int = 1) -> list[Move]:
     """Best move looking `depth` moves ahead (beam search of width `beam`).
 
     `moves_left` (from the counter) bounds the look-ahead: plans beyond the last move are worthless,
     and on the last move a freshly created special is worth nothing. Deeper levels see the goal as
     it stands after the earlier moves (`Goal.after`), so units beyond the badge count are not
     counted twice; a move that finishes the level gets `V_WIN` and is not searched further."""
-    goal = goal or Goal()
-    if moves_left is not None:
-        depth = max(1, min(depth, moves_left))
-    moves = [m for m in find_moves(s, goal, final=moves_left == 1) if (m.a, m.b) not in exclude]
-    if not moves:
-        return []
-    counted = goal.counted()
-    for m in moves:
-        m.wins = counted and not goal.after(m.events).known() and _wins_whatever_targets(s, m, goal)
-        if m.wins:
-            m.value = m.score = m.value + V_WIN
-    if goal.jelly:
-        base = jelly_potential(s, goal)
-        for m in moves:
-            if not m.wins and moves_left != 1:
-                m.value = m.score = m.value + potential_weight(s) * (jelly_potential(m.after, goal.after(m.events)) - base)
-    moves.sort(key=lambda m: m.value, reverse=True)
-    # a move that finishes the level right now is the best move: no deeper search (user, 2026-11-12:
-    # "think less at the end"; the search below never looks past a winning move anyway)
-    if depth > 1 and not moves[0].wins:
-        for m in moves[:beam]:
-            if m.wins:
-                continue
-            nxt = best_move(m.after, goal.after(m.events), depth - 1, beam,
-                            moves_left=None if moves_left is None else moves_left - 1)
-            if nxt:
-                m.score = m.value + FUTURE * nxt.score
-    return moves
+    from .search import GLOBAL_TT, search_ranked_moves
+    return search_ranked_moves(
+        s, goal, depth, beam, exclude, moves_left,
+        weights=weights, tt=GLOBAL_TT if use_tt else None, parallel_workers=parallel_workers
+    )
 
 
 # jelly endgame (user 2026-11-13, level 86 lost with 4 hard-to-reach cells and 12 idle moves): when
@@ -1099,16 +1204,19 @@ GLOVE_CELLS = {
 }
 
 
-def apply_glove(s: State, glove: str, cell: Cell) -> tuple[State, Events]:
+def apply_glove(s: State, glove: str, cell: Cell, goal: Goal | None = None,
+                refill=None) -> tuple[State, Events]:
     """A glove hit on `cell`: like a special's blast (no move spent). Jelly spreads over the cleared
     cells only if the tapped cell has jelly (user, same as for specials)."""
     n, ev = s.copy(), Events()
-    depth = _item_depth(s)
+    has_it = _has_items(s)
+    depth = _item_depth(s) if has_it else {}
     chain: list = []
     _blast(n, GLOVE_CELLS[glove](n, *cell), ev, n.jelly[cell[0]][cell[1]], chain)
-    _run_chain(n, ev, chain)
-    resolve(n, ev)
-    _collect_items(n, ev, depth)
+    _run_chain(n, ev, chain, goal=goal)
+    resolve(n, ev, refill=refill)
+    if has_it:
+        _collect_items(n, ev, depth)
     return n, ev
 
 

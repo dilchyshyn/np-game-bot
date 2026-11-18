@@ -35,7 +35,7 @@ def classify_screen(img: np.ndarray) -> str:
     med = np.median(gap.reshape(-1, 3), axis=0)
     grey = med.max() - med.min() < 12
     panels = min(_near(_crop(img, GOAL_PANEL), (255, 255, 255)), _near(_crop(img, MOVES_PANEL), (255, 255, 255)))
-    if _near(gap, PAGE) > 0.97:
+    if _near(gap, PAGE) > 0.90:
         return "game" if panels > 0.6 else "other"
     if panels > 0.6:
         return "obscured"

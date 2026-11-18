@@ -302,3 +302,25 @@ def test_sparse_board_mixed_steps():
     img, cfg, grid, s = load("sparse_tiles_mixed.png")
     assert (grid.rows, grid.cols) == (9, 11)
     assert s.t[1][5] == BALL
+
+
+def test_samsung_galaxy_frames():
+    from bot.boosters import read_counts
+    from bot.digits import read_counter
+
+    img_col, cfg, g_col, s_col = load("s_level_colors.png")
+    assert (g_col.rows, g_col.cols) == (8, 8)
+    assert abs(g_col.pitch - 119.1) < 2.0
+    assert read_goal(img_col, cfg).left == {"red": 13, "ice": 23, "green": 23}
+    assert read_counter(img_col, False) == 26
+    assert read_counts(img_col) == {"hook": 2, "jab": 2, "uppercut": 2}
+    assert best_move(s_col, read_goal(img_col, cfg)) is not None
+
+    img_jel, cfg, g_jel, s_jel = load("s_level_jelly.png")
+    assert (g_jel.rows, g_jel.cols) == (9, 9)
+    assert abs(g_jel.pitch - 107.5) < 2.0
+    assert read_goal(img_jel, cfg).left == {"jelly": 47}
+    assert read_counter(img_jel, False) == 21
+    assert read_counts(img_jel) == {"hook": 0, "jab": 0, "uppercut": 0}
+    assert best_move(s_jel, read_goal(img_jel, cfg)) is not None
+

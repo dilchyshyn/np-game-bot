@@ -51,6 +51,13 @@ class Config:
     mc_budget: float = 0.0        # seconds of Monte Carlo refills per decision (0 = plain search; bench: no gain)
     mc_top: int = 6               # candidates of the plain search re-scored by Monte Carlo
 
+    # --- адаптивне навчання та вартість бустерів ---
+    adaptive: bool = True         # вчитися на реальних наслідках ходів та враховувати структуру поля
+    learning_rate: float = 0.03   # крок оновлення ваг
+    cost_jab: float = 320.0       # вартість джебу (1 клітинка)
+    cost_hook: float = 480.0      # вартість хука (рядок)
+    cost_uppercut: float = 520.0  # вартість аперкоту (стовпчик)
+
 
 def load_config(path: str | Path | None = None) -> Config:
     """config.toml, then config_<ANDROID_SERIAL>.toml (per-phone settings such as hue_map)."""
