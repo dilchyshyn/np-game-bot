@@ -86,7 +86,8 @@ def test_swipe_is_a_held_finger_gesture():
     assert "MOVE 860 2004" in cmd
 
 
-GETEVENT = """add device 1: /dev/input/event5
+GETEVENT = """
+add device 1: /dev/input/event0
   name:     "gpio-keys"
   events:
     KEY (0001): KEY_VOLUMEDOWN        KEY_VOLUMEUP

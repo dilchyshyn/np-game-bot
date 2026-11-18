@@ -6,3 +6,4 @@ samples/
 debug/
 config.toml
 config_*.toml
+data/

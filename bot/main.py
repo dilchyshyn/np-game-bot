@@ -1,15 +1,16 @@
 """Ігровий цикл.
 
-    python -m bot.main --dry-run            # лише підказки: хід у консолі + debug/latest.png, свайпаєш сам
-    python -m bot.main --max-moves 3        # бот сам робить 3 ходи й зупиняється
+    python -m bot.main --dry-run            # лише підказки (режим за замовчуванням): хід у консолі + debug/latest.png
+    python -m bot.main --live --max-moves 3 # бот сам робить 3 ходи й зупиняється
     python -m bot.main --confirm            # підказка, а хід — лише після підтвердження (Enter або файл debug/go)
     python -m bot.main --target red,ice     # задати ціль вручну, якщо з екрана читається неправильно
-    python -m bot.main --boosters           # дозволити рукавиці (лише в кінці рівня, коли інакше програш)
+    python -m bot.main --boosters           # дозволити рукавиці (за моделлю вартості, лише коли без них не виграти)
 """
 from __future__ import annotations
 
 import argparse
 import atexit
+from pathlib import Path
 import pickle
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -23,19 +24,33 @@ from tools.overlay import draw, draw_glove
 
 from .classify import classify_cells
 from .config import ROOT, load_config
-from .device import FrameRing, frame_diff, safe_swipe_points, screenshot, swipe, wait_stable
+from .device import DeviceError, FrameRing, frame_diff, safe_swipe_points, screenshot, swipe, wait_stable
+from .experience import ExperienceStore
 from .flow import describe as describe_flow, detect_flow, scaled
 from .boosters import NAMES, button, read_counts
 from .digits import read_counter
 from .goal import describe, parse_targets, read_goal
 from .grid import detect_grid
+from .learning import AdaptiveLearner, capture_move_context, verify_outcome
 from .screen import classify_screen, is_timed, play_button, win_button
-from .solver import best_glove, best_move, reconcile_ice, reconcile_jelly, part_goal, glove_plan, goal_units, mc_best_move, untyped_special_moves
+from .solver import (
+    goal_units,
+    mc_best_move,
+    part_goal,
+    ranked_moves,
+    reconcile_ice,
+    reconcile_jelly,
+    untyped_special_moves,
+)
+from .strategy import BoosterCostModel, evaluate_booster_decision
 
 
-def main() -> None:
+def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dry-run", action="store_true", help="не свайпати, лише показувати хід")
+    ap.add_argument("--dry-run", action="store_true", default=True,
+                    help="не свайпати, лише показувати хід (увімкнено за замовчуванням)")
+    ap.add_argument("--live", action="store_true",
+                    help="дозволити автоматичне виконання ходів на телефоні")
     ap.add_argument("--target", default="", help="ціль рівня через кому: red,yellow,green,blue,purple,ice,jelly,blocks")
     ap.add_argument("--confirm", action="store_true",
                     help="показати хід і зробити його лише після підтвердження: Enter у консолі або файл debug/go "
@@ -51,7 +66,7 @@ def main() -> None:
     ap.add_argument("--timed-depth", type=int, default=0,
                     help="глибина на рівнях на час (0 = як --depth; пошук ≤0.5 с, скриншот довший)")
     ap.add_argument("--boosters", action="store_true",
-                    help="дозволити рукавиці: їх мало і вони на акаунт, тож лише в кінці рівня, коли без них програш")
+                    help="дозволити рукавиці: їх мало і вони на акаунт, тож лише коли без них програш")
     ap.add_argument("--boost-moves", type=int, default=3,
                     help="рукавиці — лише коли лишилось стільки ходів чи менше і без них рівень не виграти "
                          "(user 2026-11-12: if the moves can finish, no gloves; if they can't, use them — "
@@ -74,13 +89,56 @@ def main() -> None:
                     help="жест через sendevent прямо в сенсор (~0.2 с замість ~0.6 с); ще не перевірено наживо. "
                          "Якщо гра не прийме свайп, повтор іде звичайним жестом")
     ap.add_argument("--no-log", action="store_true", help="не зберігати кадри й рішення в debug/run_<час>/")
-    args = ap.parse_args()
-    if args.confirm:
-        args.dry_run = False
+    ap.add_argument("--no-learn", action="store_true",
+                    help="вимкнути адаптивне навчання та оновлення ваг під час сесії")
+    ap.add_argument("--restore-weights", type=int, default=None, metavar="STEP",
+                    help="відкотити ваги навчання до збереженого кроку (0 = базові ваги) і вийти")
+    ap.add_argument("--experience-dir", default="",
+                    help="тека бази досвіду (за замовчуванням data/experience)")
+    return ap
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    ap = build_arg_parser()
+    args = ap.parse_args(argv)
+    if args.live or args.confirm:
+        # Explicit --dry-run on command line still overrides if both were passed?
+        # No: --dry-run defaults to True unless --live or --confirm is explicitly provided.
+        raw = sys.argv[1:] if argv is None else argv
+        if "--dry-run" not in raw:
+            args.dry_run = False
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
 
     cfg = load_config()
     if args.fast_swipe:
         cfg.swipe_mode = "sendevent"
+    exp_dir = Path(args.experience_dir) if args.experience_dir else None
+    store = ExperienceStore(exp_dir)
+    if args.restore_weights is not None:
+        restored = store.restore_weights(args.restore_weights)
+        print(f"Ваги відновлено до кроку {args.restore_weights}: {restored.to_dict()}")
+        return
+
+    learner = AdaptiveLearner(
+        store=store,
+        learning_rate=cfg.learning_rate,
+        enabled=(cfg.adaptive and not args.no_learn),
+    )
+    cost_model = BoosterCostModel(
+        cost_jab=cfg.cost_jab,
+        cost_hook=cfg.cost_hook,
+        cost_uppercut=cfg.cost_uppercut,
+        max_boosters_per_level=args.boost_max,
+        endgame_moves=args.boost_moves,
+        endgame_seconds=args.boost_seconds,
+        stuck_threshold=args.boost_stuck,
+        min_stuck_progress=args.boost_stuck_min,
+    )
+
     depth = args.depth or cfg.depth
     timed_depth = args.timed_depth or depth
     mc_budget = cfg.mc_budget if args.mc is None else args.mc
@@ -144,21 +202,30 @@ def main() -> None:
             d = min(d, 2)
         return st, goal, hidden, timed, left, d, exclude
 
-    def search(st, goal, timed, left, d, exclude, img=None, tag="main"):
-        with solver_lock:
-            # hang diagnostics: on 2026-11-12 the bot hung for minutes in the solver, most likely in a
-            # speculative search on a mid-animation frame that was never saved. A search running over
-            # 5 s now saves its frame and inputs (debug/run_*/slow_*.png + .pkl) for an offline repro.
-            watch = threading.Timer(5.0, dump_slow, (img, (st, goal, timed, left, d, exclude), tag))
-            watch.daemon = True
-            watch.start()
-            try:
-                if timed or mc_budget <= 0:     # timed levels: the clock runs while the bot thinks
-                    return best_move(st, goal, d, cfg.beam, exclude, moves_left=None if timed else left)
-                return mc_best_move(st, goal, depth, cfg.beam, exclude, moves_left=left,
-                                    budget=mc_budget, top=cfg.mc_top)
-            finally:
-                watch.cancel()
+    def search(st, goal, timed, left, d, exclude, img=None, tag="main", level_sig_=()):
+        # hang diagnostics: on 2026-11-12 the bot hung for minutes in the solver, most likely in a
+        # speculative search on a mid-animation frame that was never saved. A search running over
+        # 5 s now saves its frame and inputs (debug/run_*/slow_*.png + .pkl) for an offline repro.
+        watch = threading.Timer(5.0, dump_slow, (img, (st, goal, timed, left, d, exclude), tag))
+        watch.daemon = True
+        watch.start()
+        try:
+            active_w = learner.active_weights(enable_structural=True) if learner.enabled else None
+            if timed or mc_budget <= 0:     # timed levels: the clock runs while the bot thinks
+                ranked = ranked_moves(
+                    st, goal, d, cfg.beam, exclude,
+                    moves_left=None if timed else left,
+                    weights=active_w,
+                )
+                if learner.enabled and ranked:
+                    ranked = learner.adjust_moves_with_experience(
+                        st, goal, ranked, level_sig=level_sig_, moves_left=left
+                    )
+                return ranked[0] if ranked else None
+            return mc_best_move(st, goal, depth, cfg.beam, exclude, moves_left=left,
+                                budget=mc_budget, top=cfg.mc_top)
+        finally:
+            watch.cancel()
 
     def dump_slow(img, inputs_, tag):
         if run is None:
@@ -181,7 +248,6 @@ def main() -> None:
     # board, the move for the previous (identical) frame is already being searched. The result is used
     # only if the confirmed frame gives exactly the same search inputs, so the move is the same one
     # the bot would find anyway; otherwise it is dropped.
-    solver_lock = threading.Lock()          # the solver keeps a few module globals: one search at a time
     thinker = ThreadPoolExecutor(1)
     spec = {"key": None, "fut": None}
 
@@ -196,12 +262,15 @@ def main() -> None:
         args_ = inputs(img, st, flow)
         key = spec_key(st.key(), *args_[:1], args_[1], *args_[3:])
         if key != spec["key"]:
-            spec["key"], spec["fut"] = key, thinker.submit(search, args_[0], args_[1], *args_[3:], img=img, tag="spec")
+            spec["key"], spec["fut"] = key, thinker.submit(
+                search, args_[0], args_[1], *args_[3:], img=img, tag="spec", level_sig_=level_sig or ()
+            )
 
     moves_done = 0
     last_player_move = None
     last_left = None
     level_sig, flow, flow_checks = None, None, 0
+    pending_ctx = None
     ring = None if args.no_flow else FrameRing(cfg)
     if ring:
         # the stream's screenrecord kept running on the phone after Ctrl+C / SystemExit (2026-11-12:
@@ -217,25 +286,31 @@ def main() -> None:
     waits = 0                  # diagnostic frames kept for unsettled boards / non-level screens
     settled = None             # the stable frame seen right after our own move: reused, not waited for again
     while True:
-        t_wait = time.monotonic()
-        frame, settled = (settled, None) if settled is not None else (wait_stable(cfg, state_of, strict=True, on_frame=on_frame), None)
-        t_stable = time.monotonic()
-        if frame is None:                      # still moving after the timeout
-            frame = screenshot(cfg)
-            if classify_screen(frame) == "game":
-                if last_screen != "moving":
-                    say("Поле ще рухається — чекаю, рішення на рухомому полі не приймаю…")
-                last_screen = "moving"
-                # session 5 hang (portal level): the board never settled and nothing was kept to see
-                # why, so every timeout keeps a frame pair with its pixel diff and state check
-                if run and waits < 30:
-                    waits += 1
-                    nxt = screenshot(cfg)
-                    say(f"  кадри wait_{waits:02d}_a/b: різниця {frame_diff(frame, nxt, cfg.board_roi):.2f}%, "
-                        f"стан {'той самий' if state_of(frame) == state_of(nxt) else 'інший'}")
-                    cv2.imwrite(str(run / f"wait_{waits:02d}_a.png"), frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
-                    cv2.imwrite(str(run / f"wait_{waits:02d}_b.png"), nxt, [cv2.IMWRITE_PNG_COMPRESSION, 1])
-                continue
+        try:
+            t_wait = time.monotonic()
+            frame, settled = (settled, None) if settled is not None else (wait_stable(cfg, state_of, strict=True, on_frame=on_frame), None)
+            t_stable = time.monotonic()
+            if frame is None:                      # still moving after the timeout
+                frame = screenshot(cfg)
+                if classify_screen(frame) == "game":
+                    if last_screen != "moving":
+                        say("Поле ще рухається — чекаю, рішення на рухомому полі не приймаю…")
+                    last_screen = "moving"
+                    # session 5 hang (portal level): the board never settled and nothing was kept to see
+                    # why, so every timeout keeps a frame pair with its pixel diff and state check
+                    if run and waits < 30:
+                        waits += 1
+                        nxt = screenshot(cfg)
+                        say(f"  кадри wait_{waits:02d}_a/b: різниця {frame_diff(frame, nxt, cfg.board_roi):.2f}%, "
+                            f"стан {'той самий' if state_of(frame) == state_of(nxt) else 'інший'}")
+                        cv2.imwrite(str(run / f"wait_{waits:02d}_a.png"), frame, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+                        cv2.imwrite(str(run / f"wait_{waits:02d}_b.png"), nxt, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+                    continue
+        except DeviceError as e:
+            say(f"Зв'язок з телефоном втрачено ({e}) — перевірте кабель або розблокуйте екран, чекаю…")
+            settled = None
+            time.sleep(2.0)
+            continue
         screen = classify_screen(frame)
         if screen != "game":
             if ring:
@@ -294,6 +369,7 @@ def main() -> None:
         sig = (grid.rows, grid.cols, tuple(map(tuple, grid.present)))
         if sig != level_sig or (left is not None and last_left is not None and left > last_left):
             level_sig, flow, flow_checks, stuck = sig, None, 0, 0           # a new level
+            pending_ctx = None
             refused.clear()
         if ring and flow is None and flow_checks < 3 and not timed:
             ring.resume()                       # no-op unless the level changed without a menu between
@@ -312,6 +388,13 @@ def main() -> None:
         if ring and ring.running and (flow is not None or flow_checks >= 3 or timed):
             ring.pause()                        # flow known: the stream only heats the phone now
         state, goal, hidden, timed, left, d, exclude = inputs(frame, state, flow)
+        if pending_ctx is not None and sig == pending_ctx.level_sig:
+            ep = verify_outcome(pending_ctx, state, goal, moves_left_after=left)
+            learner.update_from_episode(ep)
+            say(f"Перевірка ходу {pending_ctx.move.a}→{pending_ctx.move.b}: {ep.outcome} "
+                f"({ep.outcome_reason}; точність поля {ep.cell_accuracy:.0%}, "
+                f"прогрес {ep.actual_goal_progress}/{ep.expected_goal_progress})")
+            pending_ctx = None
         if hidden and hidden != last_hidden:
             say(f"Лід під блоками: {hidden} (видимого менше, ніж на значку цілі) — враховую.")
         last_hidden = hidden
@@ -337,7 +420,7 @@ def main() -> None:
         if spec["key"] == key:
             move = spec["fut"].result()         # searched on an identical frame while this one was taken
         else:
-            move = search(state, goal, timed, left, d, exclude, img=frame)
+            move = search(state, goal, timed, left, d, exclude, img=frame, level_sig_=sig)
         spec["key"], spec["fut"] = None, None
         t_think = time.monotonic()
         writer.submit(lambda f=frame, g=grid, st=state, m=move: cv2.imwrite(str(debug / "latest.png"),
@@ -353,13 +436,24 @@ def main() -> None:
         ev = move.events
         last_left = left
         stuck = stuck + 1 if goal.known() and goal_units(move.events, goal) == 0 else 0
-        if args.boosters and use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say,
-                                       stuck):
+        if args.boosters and use_glove(
+            args, cfg, frame, grid, state, goal, move, left, timed, state_of, say,
+            stuck, cost_model=cost_model,
+            weights=learner.active_weights(enable_structural=True) if learner.enabled else None
+        ):
             stuck = -2      # the next "stuck" glove needs 5 fruitless hints, not 3
+            pending_ctx = None
             continue
+        pending_ctx = capture_move_context(
+            state, goal, move, grid=grid, level_sig=sig, moves_left=left
+        )
         left_s = "" if left is None else (f"  [лишилось {left} с]" if timed else f"  [лишилось ходів: {left}]")
         if move.wins:
             left_s += "  [цей хід завершує рівень]"
+        if ev.combo_kind:
+            left_s += f"  [комбо {ev.combo_kind}]"
+        elif ev.max_cluster >= 4:
+            left_s += f"  [кластер {ev.max_cluster}]"
         if move.samples:
             left_s += f"  [випадкових варіантів: {move.samples}]"
         say(f"Хід {moves_done + 1}: {move.a} → {move.b}  оцінка {move.score:.0f}{left_s} "
@@ -375,6 +469,7 @@ def main() -> None:
                 return
             if answer == "player":
                 say("Гравець походив сам (бот не свайпав).")
+                pending_ctx = None
                 continue
             say("Підтверджено — ходжу.")
         if args.dry_run:
@@ -395,6 +490,7 @@ def main() -> None:
             # (one odd frame is not a change: the game's idle-hint pulse can flip a cell for a frame)
             if args.confirm and not any(state_of(screenshot(cfg)) == seen_key for _ in range(4)):
                 say("Поле змінилося, поки чекав підтвердження — хід не роблю, рахую заново.")
+                pending_ctx = None
                 continue
             pts = safe_swipe_points(grid.center(*move.a), grid.center(*move.b), frame.shape[1], grid.pitch)
             t_sw = time.monotonic()
@@ -416,6 +512,7 @@ def main() -> None:
                 # 2026-11-13 (level 46): the game ignored a tap on a special twice; no move was spent.
                 # Do not tap that cell again on this level — look for another move.
                 refused.add((move.a, move.b))
+                pending_ctx = None
                 say(f"Гра не прийняла тап на {move.a} (двічі) — більше туди не тапаю на цьому рівні.")
                 continue
             if settled is not None and state_of(settled) == seen_key:
@@ -449,38 +546,49 @@ def wait_confirm(go_file, board_changed) -> str:
             return "player"
 
 
-def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say=print, stuck=0) -> bool:
-    """Last resort near the end of a level: when the remaining moves can't win, but some gloves
-    followed by those moves can (a glove may score goal units itself or set up a combo), use the
-    first glove of that plan; the loop re-plans after it. Gloves are per account and scarce — never
-    spent on a level that stays lost. Returns True if one was used (or, in dry-run, suggested)."""
+def use_glove(args, cfg, frame, grid, state, goal, move, left, timed, state_of, say=print, stuck=0,
+              cost_model: BoosterCostModel | None = None, weights=None) -> bool:
+    """Evaluate and optionally apply a glove booster using the 6-step cost/utility policy.
+
+    Gloves are per-account and scarce — only used when regular moves cannot realistically win or
+    break a prolonged deadlock, and when expected progress minus move & booster cost is positive.
+    Returns True if a glove was used (or, in dry-run, suggested).
+    """
     if left is None or left < 1 or move.wins:
         return False
-    if not timed and args.boost_stuck and stuck >= args.boost_stuck:
-        # the moves can't reach the goal at all (e.g. jelly only in side columns: a hook tapped on a
-        # jelly cell spreads it over the whole row, and later matches spread it further) — waiting for
-        # the last move would waste the level (user, 2026-11-12)
-        counts = read_counts(frame)
-        g = best_glove(state, goal, {k: v or 0 for k, v in counts.items()})
-        if g and goal_units(g[3], goal) >= args.boost_stuck_min:
-            glove, cell = g[0], g[1]
-            say(f"Рукавиця: {NAMES[glove]} на {cell}  ({stuck} підказок поспіль не просувають ціль, "
-                f"а вона дає {goal_units(g[3], goal)}; цього типу лишилось {counts[glove]})")
-            return _apply_glove(args, cfg, frame, grid, state, glove, cell, counts, state_of)
-    if left > (args.boost_seconds if timed else args.boost_moves):
+    model = cost_model or BoosterCostModel(
+        cost_jab=cfg.cost_jab,
+        cost_hook=cfg.cost_hook,
+        cost_uppercut=cfg.cost_uppercut,
+        max_boosters_per_level=args.boost_max,
+        endgame_moves=args.boost_moves,
+        endgame_seconds=args.boost_seconds,
+        stuck_threshold=args.boost_stuck,
+        min_stuck_progress=args.boost_stuck_min,
+    )
+    in_endgame = left <= (model.endgame_seconds if timed else model.endgame_moves)
+    is_stuck = (not timed) and model.stuck_threshold > 0 and stuck >= model.stuck_threshold
+    if not (in_endgame or is_stuck):
         return False
     counts = read_counts(frame)
-    # timed levels: the clock runs while the bot thinks, so a narrower search
-    plan = glove_plan(state, goal, {k: v or 0 for k, v in counts.items()}, moves_left=1 if timed else left,
-                      width=3 if timed else 6)
-    if not plan:                     # [] = the moves alone win; None = gloves don't save it either
+    decision = evaluate_booster_decision(
+        state,
+        goal,
+        counts,
+        regular_move=move,
+        moves_left=left,
+        timed=timed,
+        stuck_count=stuck,
+        cost_model=model,
+        weights=weights,
+    )
+    if not decision.should_use or decision.glove is None or decision.cell is None:
+        if decision.suppressed_unnecessary:
+            say(f"Рукавицю збережено ({decision.reason}).")
         return False
-    if args.boost_max and len(plan) > args.boost_max:
-        say(f"Рівень можна дотягнути лише {len(plan)} рукавицями (дозволено {args.boost_max}) — не чіпаю жодної.")
-        return False
-    glove, cell = plan[0]
-    say(f"Рукавиця: {NAMES[glove]} на {cell}  (план до перемоги: {len(plan)} рукавиць; "
-          f"цього типу лишилось {counts[glove]})")
+    glove, cell = decision.glove, decision.cell
+    say(f"Рукавиця: {NAMES[glove]} на {cell}  ({decision.reason}, корисність {decision.net_utility:+.0f}, "
+        f"економія ходів ~{decision.moves_saved:.1f}; цього типу лишилось {counts[glove]})")
     return _apply_glove(args, cfg, frame, grid, state, glove, cell, counts, state_of)
 
 
